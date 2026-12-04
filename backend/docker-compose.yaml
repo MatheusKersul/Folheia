@@ -1,28 +1,47 @@
+x-catalog-api: &catalog-api-base
+  build: .
+  expose:
+    - "8000"
+  env_file: .env
+  depends_on:
+    redis-master:
+      condition: service_healthy
+    redis-replica-1:
+      condition: service_healthy
+    redis-replica-2:
+      condition: service_healthy
+    sentinel-1:
+      condition: service_healthy
+    sentinel-2:
+      condition: service_healthy
+    sentinel-3:
+      condition: service_healthy
+  environment:
+    - REDIS_URL=redis://172.28.0.10:6379/0
+    - REDIS_USE_SENTINEL=true
+    - REDIS_SENTINEL_HOSTS=172.28.0.21:26379,172.28.0.22:26379,172.28.0.23:26379
+    - REDIS_SENTINEL_MASTER_NAME=mymaster
+  restart: unless-stopped
+
 services:
 
-  catalog-api:
-    build: .
+  nginx:
+    image: nginx:stable-alpine-slim
     ports:
-      - "8000:8000"
-    env_file: .env
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
-      redis-master:
-        condition: service_healthy
-      redis-replica-1:
-        condition: service_healthy
-      redis-replica-2:
-        condition: service_healthy
-      sentinel-1:
-        condition: service_healthy
-      sentinel-2:
-        condition: service_healthy
-      sentinel-3:
-        condition: service_healthy
-    environment:
-      - REDIS_URL=redis://172.28.0.10:6379/0
-      - REDIS_USE_SENTINEL=true
-      - REDIS_SENTINEL_HOSTS=172.28.0.21:26379,172.28.0.22:26379,172.28.0.23:26379
-      - REDIS_SENTINEL_MASTER_NAME=mymaster
+      - catalog-api-1
+      - catalog-api-2
+      - frontend
+    restart: unless-stopped
+
+  catalog-api-1:
+    <<: *catalog-api-base
+
+  catalog-api-2:
+    <<: *catalog-api-base
 
   scraper-worker:
     build:
@@ -83,11 +102,16 @@ services:
       - "8003:8003"
 
   frontend:
-    build: ../frontend
-    ports:
-      - "3000:3000"
+    build:
+      context: ../frontend
+      args:
+        VITE_API_URL: /api
+    expose:
+      - "80"
     depends_on:
-      - catalog-api
+      - catalog-api-1
+      - catalog-api-2
+    restart: unless-stopped
 
   # --- NÓ PRINCIPAL (REDIS MASTER - 172.28.0.10) ---
   redis-master:
