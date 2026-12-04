@@ -16,6 +16,7 @@ import {
   Layers3
 } from 'lucide-react';
 import './AdminDashboard.css';
+import { api } from './api';
 import AdminDatabasePanel from './components/AdminDatabasePanel';
 
 export default function AdminDashboard({ onVoltar }) {
@@ -30,7 +31,7 @@ export default function AdminDashboard({ onVoltar }) {
   const carregarDados = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await fetch('http://localhost:8000/admin/telemetria/redis');
+      const res = await fetch(`${api.baseUrl}/admin/telemetria/redis`);
       if (!res.ok) {
         throw new Error(`Erro ${res.status}: Não foi possível carregar a telemetria.`);
       }
@@ -59,7 +60,7 @@ export default function AdminDashboard({ onVoltar }) {
   const handleLimparFila = async () => {
     if (!window.confirm('Tem certeza que deseja limpar todas as tarefas pendentes da fila?')) return;
     try {
-      const res = await fetch('http://localhost:8000/admin/limpar-fila', { method: 'POST' });
+      const res = await fetch(`${api.baseUrl}/admin/limpar-fila`, { method: 'POST' });
       const data = await res.json();
       setAcaoStatus(data.mensagem);
       setTimeout(() => setAcaoStatus(null), 3000);
@@ -72,7 +73,7 @@ export default function AdminDashboard({ onVoltar }) {
   const handleExcluirChave = async (chave) => {
     if (!window.confirm(`Deseja remover a chave "${chave}" do Redis?`)) return;
     try {
-      const res = await fetch(`http://localhost:8000/admin/chaves/${encodeURIComponent(chave)}`, {
+      const res = await fetch(`${api.baseUrl}/admin/chaves/${encodeURIComponent(chave)}`, {
         method: 'DELETE'
       });
       if (res.ok) {
