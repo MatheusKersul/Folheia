@@ -20,19 +20,35 @@ async function request(path, { method = 'GET', body, token } = {}) {
   }
 
   let response;
+  const STATUS_TRANSITORIOS = new Set([502, 503, 504]);
+  const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const maxTentativas = method === 'GET' ? 3 : 1;
+  for (let tentativa = 1; tentativa <= maxTentativas; tentativa++) {
+      try {
+        response = await fetch(`${API_BASE_URL}${path}`, {
+          method,
+          headers,
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
 
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    throw new ApiError(
-      'Não foi possível conectar ao servidor. Verifique se a API está em execução.',
-      0,
-    );
-  }
+        if (STATUS_TRANSITORIOS.has(response.status) && tentativa < maxTentativas) {
+          const atraso = 500 * 2 ** (tentativa - 1) + Math.random() * 200;
+          await esperar(atraso);
+          continue;
+        }
+        break;
+      } catch {
+        if (tentativa < maxTentativas) {
+          const atraso = 500 * 2 ** (tentativa - 1) + Math.random() * 200;
+          await esperar(atraso);
+          continue;
+        }
+        throw new ApiError(
+          'Não foi possível conectar ao servidor. Verifique se a API está em execução.',
+          0,
+        );
+      }
+    }
 
   if (response.status === 204) {
     return null;

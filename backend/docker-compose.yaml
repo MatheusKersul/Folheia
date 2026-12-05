@@ -35,6 +35,12 @@ services:
       - catalog-api-1
       - catalog-api-2
       - frontend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/health || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     restart: unless-stopped
 
   catalog-api-1:
@@ -132,6 +138,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 3s
+    restart: unless-stopped
 
   # --- RÉPLICAS DE DADOS (READ / FAILOVER TARGETS) ---
   redis-replica-1:
@@ -191,6 +198,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 3s
+    restart: unless-stopped
 
   sentinel-2:
     image: redis:7-alpine
@@ -212,6 +220,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 3s
+    restart: unless-stopped
 
   sentinel-3:
     image: redis:7-alpine
@@ -233,6 +242,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 3s
+    restart: unless-stopped
 
 networks:
   default:

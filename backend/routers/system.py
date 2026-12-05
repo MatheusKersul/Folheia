@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from core.database import get_db
 from schemas.common import DadosMensagem, StatusConexao
+from core.redis_client import redis_client
 
 router = APIRouter(tags=["Sistema"])
 
@@ -17,11 +18,27 @@ def test_db_connection(db: Session = Depends(get_db)):
             "status": "sucesso",
             "mensagem": "Conectado ao RDS com sucesso!"
         }
-    except Exception as e:
+    except Exception:
+        raise HTTPException(status_code=503, detail="Erro ao se conectar no Banco de dados")
+
+def test_redis_connection():
+    try:
+        redis_client.ping()
         return {
-            "status": "erro",
-            "mensagem": f"Falha na conexão: {str(e)}"
+            "status": "sucesso",
+            "mensagem": "Conectado ao Redis com sucesso!"
         }
+    except Exception:
+        raise HTTPException(status_code=503, detail="Erro ao se conectar ao Redis Client")
+
+@router.get("/health", response_model=StatusConexao)
+def checar_integridade(db: Session = Depends(get_db)):
+    test_db_connection(db)
+    test_redis_connection()
+    return {
+        "status": "sucesso",
+        "mensagem": "RDS e Redis saudáveis!"
+    }
 
 @router.post("/receive-message")
 def receive_message(data: DadosMensagem):

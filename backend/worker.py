@@ -3,9 +3,10 @@ import signal
 import time
 import logging
 
-from services.queue_service import QueueService
+from services.queue_service import QueueService 
 from services.scraper_client import ScraperClient
 from core.database import SessionLocal
+from core.errors import classificar_erro
 # import crud / models necessários para salvar
 
 
@@ -98,10 +99,8 @@ def processar_tarefa(
                 )
 
             except Exception as e:
-                logging.error(
-                    f"Erro ao processar o ISBN {isbn}: {e}",
-                    exc_info=True
-                )
+                classificar_erro(e)
+                queue_service.agendar_retry(tarefa, erro, queue_key = queue_service.catalog_queue_key)
 
             logging.info(
                 f"ISBN {isbn} busca feita com sucesso!"
@@ -119,19 +118,9 @@ def processar_tarefa(
                 )
 
         except Exception as e:
-            duracao = round(time.perf_counter() - inicio_tempo, 2)
-            queue_service.registrar_metrica_tarefa(
-                worker_id=worker_id,
-                isbn=isbn,
-                duracao_segundos=duracao,
-                sucesso=False,
-                num_ofertas=0
-            )
-            logging.error(
-                f"Erro ao processar ISBN {isbn}: {e}",
-                exc_info=True
-            )
-
+            erro = classificar_erro(e)
+            destino = queue_service.agendar_retry(tarefa, erro)
+            logging.warning(f"ISBN {isbn} falhou ({erro.tipo}) -> enviado para {destino}")
 
 def main():
     # Registra interceptadores de término de processo
@@ -150,6 +139,7 @@ def main():
 
     while RUNNING:
         try:
+            queue_service.promover_retries_prontos(queue_service.catalog_queue_key)
             # Emite batimento cardíaco para a telemetria do Admin saber que o worker está vivo
             queue_service.registrar_heartbeat(worker_id)
 
