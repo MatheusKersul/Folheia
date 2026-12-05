@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from core.rate_limit_redis import RateLimitMiddleware
 
 from core.database import SessionLocal, get_db
 from core.security import ErroCadastro, ErroAutenticacao
@@ -21,6 +22,7 @@ app = FastAPI(
 )
 
 # Configuração de CORS (Cross-Origin Resource Sharing)
+app.add_middleware(RateLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # Configurar origens específicas em produção
