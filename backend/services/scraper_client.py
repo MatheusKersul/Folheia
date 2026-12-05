@@ -3,6 +3,7 @@ import logging
 import requests
 
 from services.service_discovery import ServiceDiscovery
+from core.errors import classificar_erro
 
 
 logger = logging.getLogger(__name__)
@@ -78,7 +79,6 @@ class ScraperClient:
                     error
                 )
 
-        raise RuntimeError(
-            "Nenhuma instância disponível do scraper-amazon "
-            f"respondeu. Último erro: {ultimo_erro}"
+        raise classificar_erro(
+           ultimo_erro
         )

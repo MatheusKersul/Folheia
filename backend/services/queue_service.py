@@ -4,6 +4,7 @@ import time
 from typing import Optional, Dict, Any, List
 from contextlib import contextmanager
 from core.redis_client import redis_client
+from core.errors import ErroFolheia
 
 class QueueService:
     # COORDENAÇÃO FILA
@@ -18,7 +19,7 @@ class QueueService:
         - prioridade=False: LPUSH (entra no fim da prioridade normal FIFO com BRPOP)
         - prioridade=True: RPUSH (entra mais perto da saída do BRPOP)
         """
-        payload = json.dumps({"isbn": isbn, "scp": scp})
+        payload = json.dumps({"isbn": isbn, "scp": scp, "tentativas": 0, "max_tentativas": 3})
         if prioridade:
             return self.redis.rpush(self.queue_key, payload)
         else:
@@ -206,3 +207,43 @@ class QueueService:
             except Exception:
                 pass
         return tarefas
+
+    def agendar_retry(self, tarefa: dict, erro: ErroFolheia, base_backoff_s: int = 5) -> str:
+        tentativas = int(tarefa.get("tentativas", 0)) + 1
+        max_tentativas = int(tarefa.get("max_tentativas", 3))
+
+        tarefa_atualizada = {
+            **tarefa,
+            "tentativas": tentativas,
+            "max_tentativas": max_tentativas,
+            "tipo_erro": erro.tipo,
+            "ultimo_erro": erro.detalhe,
+            "falhou_em": int(time.time()),
+        }
+
+        # Se não for retentável OU estourou o limite -> manda para Dead-Letter Queue (DLQ)
+        if not erro.retryable or tentativas > max_tentativas:
+            self.redis.lpush("queue:scrape:dlq", json.dumps(tarefa_atualizada, ensure_ascii=False))
+            return "dlq"
+
+        # Backoff exponencial: 5s -> 10s -> 20s
+        delay = base_backoff_s * (2 ** (tentativas - 1))
+        executar_em = time.time() + delay
+        self.redis.zadd(
+            "queue:scrape:retry",
+            {json.dumps(tarefa_atualizada, ensure_ascii=False): executar_em},
+        )
+        return "retry"
+
+    def promover_retries_prontos(self) -> int:
+        agora = time.time()
+        # Pega todas as tarefas com score <= agora
+        prontas = self.redis.zrangebyscore("queue:scrape:retry", "-inf", agora)
+        movidas = 0
+        for item_json in prontas:
+            # zrem garante que só 1 worker promova cada item (evita duplicação entre 3 workers!)
+            if self.redis.zrem("queue:scrape:retry", item_json):
+                self.redis.lpush(self.queue_key, item_json)
+                movidas += 1
+        return movidas
+

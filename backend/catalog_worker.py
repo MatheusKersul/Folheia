@@ -112,9 +112,11 @@ def main():
 
     logging.info("CatalogWorker iniciado! Aguardando tarefas na fila 'queue:catalog:ingest'...")
     queue_service = QueueService()
+    worker_id = os.getenv("HOSTNAME", "local-worker")
 
     while RUNNING:
         try:
+            queue_service.registrar_heartbeat(worker_id)
             tarefa = queue_service.obter_proxima_ingestao_catalogo(timeout=5)
             if tarefa:
                 processar_ingestao(queue_service, tarefa)

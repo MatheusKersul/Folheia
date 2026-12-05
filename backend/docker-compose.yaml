@@ -132,6 +132,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 3s
+    restart: unless-stopped
 
   # --- RÉPLICAS DE DADOS (READ / FAILOVER TARGETS) ---
   redis-replica-1:
@@ -191,6 +192,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 3s
+    restart: unless-stopped
 
   sentinel-2:
     image: redis:7-alpine
@@ -212,6 +214,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 3s
+    restart: unless-stopped
 
   sentinel-3:
     image: redis:7-alpine
@@ -233,6 +236,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 3s
+    restart: unless-stopped
 
 networks:
   default:
