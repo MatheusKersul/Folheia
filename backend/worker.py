@@ -99,10 +99,8 @@ def processar_tarefa(
                 )
 
             except Exception as e:
-                logging.error(
-                    f"Erro ao processar o ISBN {isbn}: {e}",
-                    exc_info=True
-                )
+                classificar_erro(e)
+                queue_service.agendar_retry(tarefa, erro, queue_key = queue_service.catalog_queue_key)
 
             logging.info(
                 f"ISBN {isbn} busca feita com sucesso!"
@@ -141,7 +139,7 @@ def main():
 
     while RUNNING:
         try:
-            queue_service.promover_retries_prontos()
+            queue_service.promover_retries_prontos(queue_service.catalog_queue_key)
             # Emite batimento cardíaco para a telemetria do Admin saber que o worker está vivo
             queue_service.registrar_heartbeat(worker_id)
 

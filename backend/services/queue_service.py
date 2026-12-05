@@ -30,7 +30,10 @@ class QueueService:
         Enfileira os dados extraídos pelo scraping para ingestão assíncrona
         no RDS (tabela editions) e upload de capa no S3.
         """
-        payload = json.dumps({"isbn": isbn, "dados": dados}, ensure_ascii=False)
+        payload = json.dumps(
+            {"isbn": isbn, "dados": dados, "tentativas": 0, "max_tentativas": 3},
+            ensure_ascii=False,
+        )
         return self.redis.lpush(self.catalog_queue_key, payload)
 
     def obter_proxima_ingestao_catalogo(self, timeout: int = 5) -> Optional[Dict[str, Any]]:
@@ -208,7 +211,14 @@ class QueueService:
                 pass
         return tarefas
 
-    def agendar_retry(self, tarefa: dict, erro: ErroFolheia, base_backoff_s: int = 5) -> str:
+    def agendar_retry(
+        self,
+        tarefa: dict,
+        erro: ErroFolheia,
+        queue_key: Optional[str] = None,
+        base_backoff_s: int = 5,
+    ) -> str:
+        fila = queue_key or self.queue_key
         tentativas = int(tarefa.get("tentativas", 0)) + 1
         max_tentativas = int(tarefa.get("max_tentativas", 3))
 
@@ -217,33 +227,33 @@ class QueueService:
             "tentativas": tentativas,
             "max_tentativas": max_tentativas,
             "tipo_erro": erro.tipo,
+            "subtipo_erro": erro.subtipo,
             "ultimo_erro": erro.detalhe,
             "falhou_em": int(time.time()),
         }
 
         # Se não for retentável OU estourou o limite -> manda para Dead-Letter Queue (DLQ)
         if not erro.retryable or tentativas > max_tentativas:
-            self.redis.lpush("queue:scrape:dlq", json.dumps(tarefa_atualizada, ensure_ascii=False))
+            self.redis.lpush(f"{fila}:dlq", json.dumps(tarefa_atualizada, ensure_ascii=False))
             return "dlq"
 
         # Backoff exponencial: 5s -> 10s -> 20s
         delay = base_backoff_s * (2 ** (tentativas - 1))
         executar_em = time.time() + delay
         self.redis.zadd(
-            "queue:scrape:retry",
+            f"{fila}:retry",
             {json.dumps(tarefa_atualizada, ensure_ascii=False): executar_em},
         )
         return "retry"
 
-    def promover_retries_prontos(self) -> int:
-        agora = time.time()
-        # Pega todas as tarefas com score <= agora
-        prontas = self.redis.zrangebyscore("queue:scrape:retry", "-inf", agora)
+    def promover_retries_prontos(self, queue_key: Optional[str] = None) -> int:
+        fila = queue_key or self.queue_key
+        prontas = self.redis.zrangebyscore(f"{fila}:retry", "-inf", time.time())
         movidas = 0
         for item_json in prontas:
             # zrem garante que só 1 worker promova cada item (evita duplicação entre 3 workers!)
-            if self.redis.zrem("queue:scrape:retry", item_json):
-                self.redis.lpush(self.queue_key, item_json)
+            if self.redis.zrem(f"{fila}:retry", item_json):
+                self.redis.lpush(fila, item_json)
                 movidas += 1
         return movidas
 

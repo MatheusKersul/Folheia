@@ -5,6 +5,7 @@ import logging
 from typing import Optional, Dict, Any, List
 
 from core.database import SessionLocal
+from core.errors import classificar_erro
 from services.queue_service import QueueService
 from services.s3_service import upload_capa_por_url
 from crud.crud_book import salvar_ou_atualizar_edicao_scraped
@@ -101,7 +102,20 @@ def processar_ingestao(queue_service: QueueService, tarefa: Dict[str, Any]):
         )
     except Exception as e:
         db.rollback()
-        logging.error("Erro ao salvar edição no RDS para o ISBN %s: %s", isbn, e, exc_info=True)
+        erro = classificar_erro(e)
+        destino = queue_service.agendar_retry(
+            tarefa,
+            erro,
+            queue_key=queue_service.catalog_queue_key,
+        )
+        logging.error(
+            "Erro ao salvar edição no RDS para o ISBN %s (%s) -> enviado para %s: %s",
+            isbn,
+            erro.tipo,
+            destino,
+            e,
+            exc_info=True,
+        )
     finally:
         db.close()
 
@@ -116,6 +130,7 @@ def main():
 
     while RUNNING:
         try:
+            queue_service.promover_retries_prontos(queue_service.catalog_queue_key)
             queue_service.registrar_heartbeat(worker_id)
             tarefa = queue_service.obter_proxima_ingestao_catalogo(timeout=5)
             if tarefa:
