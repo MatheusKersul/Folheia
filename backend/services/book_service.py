@@ -8,6 +8,7 @@ from core.config import TTL_LIVRO, TTL_NAO_ENCONTRADO
 from core.redis_client import redis_client
 from crud.crud_book import find_book
 from schemas.book import RespostaLivros, OfertaLivro, RespostaBusca
+from services.scraper_client import ScraperClient
 
 logger = logging.getLogger("folheia.cache")
 
@@ -110,24 +111,45 @@ async def buscar_livro_com_cache(
     return resposta
 
 
+
 async def buscar_precos_ofertas(
-    termo_busca: str,
-    isbn: str = "Não informado"
+    tipo: str,
+    termo: str
 ) -> RespostaBusca:
     """
-    Retorna ofertas agregadas de preços de lojas/marketplaces.
-    Atualmente simula com mock para integração do frontend.
+    Busca ofertas na Amazon por ISBN ou título.
     """
-    await asyncio.sleep(5)
+
+    if tipo not in ("isbn", "titulo"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Tipo de busca inválido. Utilize 'isbn' ou 'titulo'."
+        )
+
+    scraper = ScraperClient()
+
+    if tipo == "isbn":
+        resultados = await asyncio.to_thread(
+            scraper.executar_scraping,
+            termo
+        )
+    else:
+        resultados = await asyncio.to_thread(
+            scraper.executar_busca_por_titulo,
+            termo
+        )
 
     ofertas_encontradas = [
-        OfertaLivro(loja="Mercado livre", preco=45.90, link="linkmercadolivre"),
-        OfertaLivro(loja="Shopee", preco=35.90, link="linkshopee"),
         OfertaLivro(
-            loja="Amazon",
-            preco=55.90,
-            link="https://www.amazon.com.br/FRANKENSTEIN-OUTRAS-HIST%C3%93RIAS-HORROR-JUNJI-ebook/dp/B09HW2WTPR/?_encoding=UTF8&pd_rd_w=onFf5&content-id=amzn1.sym.761077be-03f4-471e-82eb-e510d48b59aa&pf_rd_p=761077be-03f4-471e-82eb-e510d48b59aa&pf_rd_r=WK9S1AT5SMMGW55AZSBS&pd_rd_wg=X6CGY&pd_rd_r=53299eca-1dc5-4de8-aa92-7270946f9c75&ref_=pd_hp_d_r_atf_mtech-exp-p13ndeals"
-        ),
+            loja=oferta["loja"],
+            preco=oferta["preco"],
+            link=oferta["link"]
+        )
+        for oferta in resultados
     ]
 
-    return RespostaBusca(titulo=termo_busca, isbn=isbn, ofertas=ofertas_encontradas)
+    return RespostaBusca(
+        titulo=termo if tipo == "titulo" else None,
+        isbn=termo if tipo == "isbn" else "Não informado",
+        ofertas=ofertas_encontradas
+    )

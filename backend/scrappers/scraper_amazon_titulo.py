@@ -12,7 +12,7 @@ load_dotenv()
 logger = logging.getLogger("folheia.scraper.amazon")
 
 API_KEY = os.getenv("BRIGHTDATA_API_KEY")
-COLLECTOR_ID = "c_mx3dt4amg1sty61wa"
+COLLECTOR_ID = os.getenv("BRIGHTDATA_AMAZON_COLLECTOR_ID")
 
 BASE_URL = "https://api.brightdata.com"
 
@@ -26,11 +26,11 @@ TIMEOUT_COLETA = 180
 
 
 def executar_scraper(titulo: str) -> list[dict]:
-    """
-    Pesquisa um livro pelo título na Amazon usando Bright Data.
 
-    Retorna os produtos encontrados após a conclusão da coleta.
-    """
+    if not COLLECTOR_ID:
+        raise RuntimeError(
+            "BRIGHTDATA_AMAZON_COLLECTOR_ID não configurado."
+        )
 
     if not API_KEY:
         raise RuntimeError("BRIGHTDATA_API_KEY não configurada.")
@@ -40,16 +40,21 @@ def executar_scraper(titulo: str) -> list[dict]:
 
     inicio = time.perf_counter()
 
-    # 1. Inicia a coleta
     resposta = requests.post(
         f"{BASE_URL}/dca/trigger",
-        params={"collector": COLLECTOR_ID},
-        headers=HEADERS,
-        json=[{"book_title": titulo.strip()}],
-        timeout=60,
+            params={
+        "collector": COLLECTOR_ID,
+    },
+    headers=HEADERS,
+    json=[{"book_title": titulo.strip()}],
+    timeout=60,
     )
 
-    resposta.raise_for_status()
+    if not resposta.ok:
+        raise RuntimeError(
+            f"Erro Bright Data ({resposta.status_code}): "
+            f"{resposta.text}"
+        )
 
     collection_id = resposta.json().get("collection_id")
 
@@ -63,7 +68,6 @@ def executar_scraper(titulo: str) -> list[dict]:
         collection_id,
     )
 
-    # 2. Aguarda a conclusão da coleta
     while time.perf_counter() - inicio < TIMEOUT_COLETA:
 
         resultado = requests.get(
@@ -105,13 +109,7 @@ def executar_scraper(titulo: str) -> list[dict]:
         f"Collection ID: {collection_id}"
     )
 
-
-
 def normalizar_resultado_amazon(produto: dict) -> dict | None:
-    """
-    Converte um produto da Amazon para o formato comum do Folheia.
-    Descarta produtos sem preço válido em BRL.
-    """
 
     preco = produto.get("current_price")
 
@@ -148,8 +146,6 @@ def normalizar_resultado_amazon(produto: dict) -> dict | None:
         "editora": produto.get("publisher"),
         "disponibilidade": "Não informada",
     }
-
-
 
 def executar_scraping_amazon_por_titulo(titulo: str) -> list[dict]:
     """
