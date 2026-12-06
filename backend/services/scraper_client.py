@@ -10,18 +10,19 @@ logger = logging.getLogger(__name__)
 
 
 class ScraperClient:
-    def __init__(self):
+    def __init__(self, service_name: str = "scraper-amazon"):
         self.discovery = ServiceDiscovery()
+        self.service_name = service_name
 
-    def executar_scraping(self, isbn: str):
+    def _enviar_requisicao(self, payload: dict, identificador: str):
         instancias = self.discovery.discover_instances(
-            "scraper-amazon"
+            self.service_name
         )
 
         if not instancias:
             raise FalhaParada(
-                "Nenhuma instância do scraper-amazon foi encontrada "
-                "no Cloud Map."
+                f"Nenhuma instância do serviço {self.service_name} "
+                "foi encontrada no Cloud Map."
             )
 
         ultimo_erro = None
@@ -36,8 +37,7 @@ class ScraperClient:
 
             if not ip or not porta:
                 logger.warning(
-                    "Instância %s não possui IP ou porta válidos. "
-                    "Ignorando.",
+                    "Instância %s não possui IP ou porta válidos. Ignorando.",
                     instancia.get("InstanceId")
                 )
                 continue
@@ -45,29 +45,32 @@ class ScraperClient:
             url = f"http://{ip}:{porta}/scrape"
 
             logger.info(
-                "Tentando scraper-amazon em %s para ISBN %s",
+                "Tentando serviço %s em %s para %s",
+                self.service_name,
                 url,
-                isbn
+                identificador
             )
 
             try:
                 response = requests.post(
                     url,
-                    json={"isbn": isbn},
+                    json=payload,
                     timeout=120
                 )
 
                 response.raise_for_status()
 
                 resultado = response.json()
+                ofertas = resultado.get("ofertas", [])
 
                 logger.info(
-                    "Scraper-amazon retornou %d ofertas para ISBN %s",
-                    len(resultado.get("ofertas", [])),
-                    isbn
+                    "Serviço %s retornou %d ofertas para %s",
+                    self.service_name,
+                    len(ofertas),
+                    identificador
                 )
 
-                return resultado.get("ofertas", [])
+                return ofertas
 
             except requests.RequestException as error:
                 ultimo_erro = error
@@ -83,5 +86,18 @@ class ScraperClient:
             raise classificar_erro(ultimo_erro)
 
         raise FalhaParada(
-            "Nenhuma instância válida do scraper-amazon pôde ser contatada."
+            f"Nenhuma instância válida do serviço "
+            f"{self.service_name} pôde ser contatada."
+        ) 
+
+    def executar_scraping(self, isbn: str):
+        return self._enviar_requisicao(
+            payload={"isbn": isbn},
+            identificador=f"ISBN {isbn}"
+        )
+
+    def executar_busca_por_titulo(self, titulo: str):
+        return self._enviar_requisicao(
+            payload={"titulo": titulo},
+            identificador=f"título '{titulo}'"
         )
