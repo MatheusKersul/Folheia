@@ -182,6 +182,13 @@ def create_postgres_schema():
                 email VARCHAR(255) NOT NULL UNIQUE,
                 senha VARCHAR(255) NOT NULL,
                 permissoes VARCHAR(20) NOT NULL DEFAULT 'usuario',
+                email_verified BOOLEAN NOT NULL DEFAULT TRUE,
+                mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                totp_secret VARCHAR(64),
+                status VARCHAR(20) NOT NULL DEFAULT 'active',
+                deleted_at TIMESTAMPTZ,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 CONSTRAINT users_permissoes_check
                     CHECK (permissoes IN ('usuario', 'funcionario', 'admin'))
             );
@@ -244,6 +251,84 @@ def create_postgres_schema():
                 CONSTRAINT unique_livro_biblioteca
                     UNIQUE (id_biblioteca, id_livro)
             );
+
+            CREATE TABLE IF NOT EXISTS consents (
+                id SERIAL PRIMARY KEY,
+                id_usuario INTEGER NOT NULL,
+                finalidade VARCHAR(80) NOT NULL,
+                concedido BOOLEAN NOT NULL DEFAULT TRUE,
+                versao_politica VARCHAR(20) NOT NULL DEFAULT '1.0',
+                criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                revogado_em TIMESTAMPTZ,
+                CONSTRAINT fk_consents_usuario
+                    FOREIGN KEY (id_usuario) REFERENCES users(id) ON DELETE CASCADE,
+                CONSTRAINT uq_consent_usuario_finalidade
+                    UNIQUE (id_usuario, finalidade)
+            );
+
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id SERIAL PRIMARY KEY,
+                id_usuario INTEGER,
+                acao VARCHAR(80) NOT NULL,
+                entidade VARCHAR(80),
+                entidade_id VARCHAR(80),
+                ip VARCHAR(64),
+                user_agent VARCHAR(255),
+                request_id VARCHAR(80),
+                detalhes TEXT,
+                criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CONSTRAINT fk_audit_usuario
+                    FOREIGN KEY (id_usuario) REFERENCES users(id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS book_sources (
+                id SERIAL PRIMARY KEY,
+                nome VARCHAR(120) NOT NULL UNIQUE,
+                base_url VARCHAR(500),
+                ativo BOOLEAN NOT NULL DEFAULT TRUE,
+                prioridade INTEGER NOT NULL DEFAULT 100,
+                observacoes TEXT,
+                criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS moderation_reports (
+                id SERIAL PRIMARY KEY,
+                id_usuario INTEGER,
+                entidade VARCHAR(40) NOT NULL DEFAULT 'edition',
+                entidade_id INTEGER NOT NULL,
+                motivo VARCHAR(80) NOT NULL,
+                descricao TEXT,
+                status VARCHAR(20) NOT NULL DEFAULT 'aberto',
+                decisao TEXT,
+                resolvido_por INTEGER,
+                criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                resolvido_em TIMESTAMPTZ,
+                CONSTRAINT fk_moderation_autor
+                    FOREIGN KEY (id_usuario) REFERENCES users(id) ON DELETE SET NULL,
+                CONSTRAINT fk_moderation_moderador
+                    FOREIGN KEY (resolvido_por) REFERENCES users(id) ON DELETE SET NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS ix_users_status ON users (status);
+            CREATE INDEX IF NOT EXISTS ix_consents_usuario ON consents (id_usuario);
+            CREATE INDEX IF NOT EXISTS ix_consents_finalidade ON consents (finalidade);
+            CREATE INDEX IF NOT EXISTS ix_audit_log_usuario ON audit_log (id_usuario);
+            CREATE INDEX IF NOT EXISTS ix_audit_log_acao ON audit_log (acao);
+            CREATE INDEX IF NOT EXISTS ix_audit_log_entidade ON audit_log (entidade);
+            CREATE INDEX IF NOT EXISTS ix_audit_log_criado_em ON audit_log (criado_em);
+            CREATE INDEX IF NOT EXISTS ix_moderation_status ON moderation_reports (status);
+            CREATE INDEX IF NOT EXISTS ix_moderation_entidade ON moderation_reports (entidade_id);
+            CREATE INDEX IF NOT EXISTS ix_moderation_criado_em ON moderation_reports (criado_em);
+
+            INSERT INTO book_sources (nome, base_url, prioridade)
+            SELECT 'Amazon Brasil', 'https://www.amazon.com.br', 10
+            WHERE NOT EXISTS (SELECT 1 FROM book_sources WHERE nome = 'Amazon Brasil');
+
+            INSERT INTO book_sources (nome, base_url, prioridade)
+            SELECT 'Mercado Livre', 'https://www.mercadolivre.com.br', 20
+            WHERE NOT EXISTS (SELECT 1 FROM book_sources WHERE nome = 'Mercado Livre');
             $$
         )
     """)

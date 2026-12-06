@@ -8,7 +8,7 @@ import PasswordField from '../components/PasswordField';
 import { useToast } from '../ui/useToast';
 
 function Login() {
-  const { autenticado, login } = useAuth();
+  const { autenticado, login, verifyMfa } = useAuth();
   const { notificar } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -19,6 +19,8 @@ function Login() {
   const [senha, setSenha] = useState('');
   const [erro, setErro] = useState('');
   const [carregando, setCarregando] = useState(false);
+  const [mfaToken, setMfaToken] = useState('');
+  const [codigoMfa, setCodigoMfa] = useState('');
 
   if (autenticado) {
     return <Navigate to={destino} replace />;
@@ -36,8 +38,37 @@ function Login() {
     setCarregando(true);
 
     try {
-      await login(email.trim(), senha);
+      const resultado = await login(email.trim(), senha);
+
+      if (resultado.mfaRequired) {
+        setMfaToken(resultado.mfaToken);
+        notificar('Informe o código do aplicativo autenticador.', 'info');
+        return;
+      }
+
       notificar('Bem-vindo de volta! Boa leitura.', 'success');
+      navigate(destino, { replace: true });
+    } catch (falha) {
+      setErro(falha.message);
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  const enviarMfa = async (evento) => {
+    evento.preventDefault();
+    setErro('');
+
+    if (!codigoMfa.trim()) {
+      setErro('Informe o código de 6 dígitos.');
+      return;
+    }
+
+    setCarregando(true);
+
+    try {
+      await verifyMfa(mfaToken, codigoMfa.trim());
+      notificar('Segundo fator confirmado. Boa leitura!', 'success');
       navigate(destino, { replace: true });
     } catch (falha) {
       setErro(falha.message);
@@ -73,49 +104,103 @@ function Login() {
         </div>
       )}
 
-      <form className="auth-form" onSubmit={enviar}>
-        <div className="field">
-          <label htmlFor="login-email">E-mail</label>
-          <input
-            id="login-email"
-            type="email"
-            autoComplete="email"
-            placeholder="voce@exemplo.com"
-            value={email}
-            onChange={(evento) => {
-              setEmail(evento.target.value);
+      {mfaToken ? (
+        <form className="auth-form" onSubmit={enviarMfa}>
+          <div className="alert alert--info" role="status">
+            Sua conta usa verificação em duas etapas. Abra o aplicativo
+            autenticador e informe o código de 6 dígitos.
+          </div>
+
+          <div className="field">
+            <label htmlFor="login-mfa">Código de verificação</label>
+            <input
+              id="login-mfa"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              placeholder="000000"
+              value={codigoMfa}
+              onChange={(evento) => {
+                setCodigoMfa(evento.target.value.replace(/\D/g, ''));
+                setErro('');
+              }}
+              data-autofocus
+            />
+          </div>
+
+          <button
+            type="submit"
+            className="btn btn--primary btn--block"
+            disabled={carregando}
+          >
+            {carregando ? (
+              <span className="btn__spinner" aria-hidden="true" />
+            ) : (
+              <LogIn aria-hidden="true" />
+            )}
+            {carregando ? 'Verificando...' : 'Confirmar código'}
+            {!carregando && <ArrowRight aria-hidden="true" />}
+          </button>
+
+          <button
+            type="button"
+            className="btn btn--ghost btn--block"
+            onClick={() => {
+              setMfaToken('');
+              setCodigoMfa('');
               setErro('');
             }}
-            data-autofocus
+            disabled={carregando}
+          >
+            Voltar para o login
+          </button>
+        </form>
+      ) : (
+        <form className="auth-form" onSubmit={enviar}>
+          <div className="field">
+            <label htmlFor="login-email">E-mail</label>
+            <input
+              id="login-email"
+              type="email"
+              autoComplete="email"
+              placeholder="voce@exemplo.com"
+              value={email}
+              onChange={(evento) => {
+                setEmail(evento.target.value);
+                setErro('');
+              }}
+              data-autofocus
+            />
+          </div>
+
+          <PasswordField
+            id="login-senha"
+            label="Senha"
+            value={senha}
+            onChange={(evento) => {
+              setSenha(evento.target.value);
+              setErro('');
+            }}
+            autoComplete="current-password"
+            placeholder="Digite sua senha"
           />
-        </div>
 
-        <PasswordField
-          id="login-senha"
-          label="Senha"
-          value={senha}
-          onChange={(evento) => {
-            setSenha(evento.target.value);
-            setErro('');
-          }}
-          autoComplete="current-password"
-          placeholder="Digite sua senha"
-        />
-
-        <button
-          type="submit"
-          className="btn btn--primary btn--block"
-          disabled={carregando}
-        >
-          {carregando ? (
-            <span className="btn__spinner" aria-hidden="true" />
-          ) : (
-            <LogIn aria-hidden="true" />
-          )}
-          {carregando ? 'Entrando...' : 'Entrar'}
-          {!carregando && <ArrowRight aria-hidden="true" />}
-        </button>
-      </form>
+          <button
+            type="submit"
+            className="btn btn--primary btn--block"
+            disabled={carregando}
+          >
+            {carregando ? (
+              <span className="btn__spinner" aria-hidden="true" />
+            ) : (
+              <LogIn aria-hidden="true" />
+            )}
+            {carregando ? 'Entrando...' : 'Entrar'}
+            {!carregando && <ArrowRight aria-hidden="true" />}
+          </button>
+        </form>
+      )}
     </AuthLayout>
   );
 }

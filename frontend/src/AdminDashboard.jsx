@@ -9,18 +9,23 @@ import {
   RefreshCw,
   Trash2,
   ArrowLeft,
-  CheckCircle2,
   AlertCircle,
   Database,
   Activity,
-  Layers3
+  Layers3,
+  Library,
+  ShieldAlert,
 } from 'lucide-react';
-import './AdminDashboard.css';
+import { Link } from 'react-router-dom';
+
 import { api } from './api';
+import { useAuth } from './auth/useAuth';
+import './AdminDashboard.css';
 import AdminDatabasePanel from './components/AdminDatabasePanel';
 
 export default function AdminDashboard({ onVoltar }) {
   const [abaAtiva, setAbaAtiva] = useState('redis'); // 'redis' | 'database'
+  const { token } = useAuth();
   const [dados, setDados] = useState(null);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState(null);
@@ -31,11 +36,7 @@ export default function AdminDashboard({ onVoltar }) {
   const carregarDados = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await fetch(`${api.baseUrl}/admin/telemetria/redis`);
-      if (!res.ok) {
-        throw new Error(`Erro ${res.status}: Não foi possível carregar a telemetria.`);
-      }
-      const data = await res.json();
+      const data = await api.adminTelemetria(token);
       setDados(data);
       setErro(null);
     } catch (err) {
@@ -43,7 +44,7 @@ export default function AdminDashboard({ onVoltar }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     carregarDados();
@@ -60,8 +61,7 @@ export default function AdminDashboard({ onVoltar }) {
   const handleLimparFila = async () => {
     if (!window.confirm('Tem certeza que deseja limpar todas as tarefas pendentes da fila?')) return;
     try {
-      const res = await fetch(`${api.baseUrl}/admin/limpar-fila`, { method: 'POST' });
-      const data = await res.json();
+      const data = await api.adminLimparFila(token);
       setAcaoStatus(data.mensagem);
       setTimeout(() => setAcaoStatus(null), 3000);
       carregarDados();
@@ -73,12 +73,8 @@ export default function AdminDashboard({ onVoltar }) {
   const handleExcluirChave = async (chave) => {
     if (!window.confirm(`Deseja remover a chave "${chave}" do Redis?`)) return;
     try {
-      const res = await fetch(`${api.baseUrl}/admin/chaves/${encodeURIComponent(chave)}`, {
-        method: 'DELETE'
-      });
-      if (res.ok) {
-        carregarDados();
-      }
+      await api.adminExcluirChave(token, chave);
+      carregarDados();
     } catch (err) {
       alert('Erro ao excluir chave: ' + err.message);
     }
@@ -104,6 +100,14 @@ export default function AdminDashboard({ onVoltar }) {
         </div>
 
         <div className="admin-header-nav">
+          <Link className="btn-voltar" to="/admin/fontes">
+            <Library size={16} />
+            Fontes
+          </Link>
+          <Link className="btn-voltar" to="/admin/moderacao">
+            <ShieldAlert size={16} />
+            Moderação
+          </Link>
           <button className="btn-voltar" onClick={onVoltar} title="Voltar para a busca de livros">
             <ArrowLeft size={16} />
             Voltar ao Catálogo

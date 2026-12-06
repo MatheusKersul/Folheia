@@ -5,7 +5,7 @@ Concentra a autenticação via Bearer Token (JWT) usada pelas rotas que
 precisam identificar o usuário autenticado. O identificador do usuário
 vem SEMPRE do token assinado, nunca de parâmetros enviados pelo cliente.
 """
-from typing import Optional
+from typing import Callable, Optional
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -60,7 +60,11 @@ def get_current_user(
         raise _credenciais_invalidas()
 
     usuario = get_user_by_id(db, usuario_id)
-    if usuario is None:
+    if usuario is None or not usuario.ativo:
+        raise _credenciais_invalidas()
+
+    # Uma conta com MFA só recebe token de acesso após o segundo fator.
+    if usuario.mfa_enabled and "otp" not in (payload.get("amr") or []):
         raise _credenciais_invalidas()
 
     return usuario
@@ -82,6 +86,33 @@ def get_current_user_optional(
 
     try:
         payload = decodificar_token(credenciais.credentials)
-        return get_user_by_id(db, int(payload["sub"]))
+        usuario = get_user_by_id(db, int(payload["sub"]))
+        return usuario if usuario is not None and usuario.ativo else None
     except (ErroToken, KeyError, TypeError, ValueError):
         return None
+
+
+def require_role(*papeis: str) -> Callable:
+    """
+    Dependência de RBAC: exige que o usuário autenticado tenha um dos papéis.
+
+    O papel é lido do banco (e não apenas do token) para que uma alteração de
+    privilégio tenha efeito imediato, sem esperar a expiração do JWT.
+    """
+    permitidos = {papel.strip().lower() for papel in papeis if papel}
+
+    def _verificar(usuario: User = Depends(get_current_user)) -> User:
+        papel_atual = (usuario.permissoes or "usuario").strip().lower()
+        if papel_atual not in permitidos:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Acesso restrito a administradores.",
+            )
+        return usuario
+
+    return _verificar
+
+
+def get_current_admin(usuario: User = Depends(require_role("admin"))) -> User:
+    """Atalho semântico para rotas administrativas."""
+    return usuario

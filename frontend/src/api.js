@@ -8,7 +8,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = 'GET', body, token } = {}) {
+async function request(path, { method = 'GET', body, token, responseType } = {}) {
   const headers = { Accept: 'application/json' };
 
   if (body !== undefined) {
@@ -54,6 +54,34 @@ async function request(path, { method = 'GET', body, token } = {}) {
     return null;
   }
 
+  if (!response.ok) {
+    const textoErro = await response.text();
+    let dadosErro = null;
+
+    if (textoErro) {
+      try {
+        dadosErro = JSON.parse(textoErro);
+      } catch {
+        dadosErro = textoErro;
+      }
+    }
+
+    const detalhe = typeof dadosErro === 'string' ? dadosErro : dadosErro?.detail;
+    const mensagem = Array.isArray(detalhe)
+      ? detalhe.map((item) => item?.msg ?? String(item)).join(' ')
+      : detalhe || `Erro ${response.status} ao chamar a API.`;
+
+    throw new ApiError(mensagem, response.status);
+  }
+
+  if (responseType === 'blob') {
+    return response.blob();
+  }
+
+  if (responseType === 'text') {
+    return response.text();
+  }
+
   const texto = await response.text();
   let dados = null;
 
@@ -83,8 +111,16 @@ export const api = {
   login: (email, senha) =>
     request('/auth/login', { method: 'POST', body: { email, senha } }),
 
-  cadastrar: (nome, email, senha) =>
-    request('/auth/register', { method: 'POST', body: { nome, email, senha } }),
+  cadastrar: (nome, email, senha, consentimentoAlertas = false) =>
+    request('/auth/register', {
+      method: 'POST',
+      body: {
+        nome,
+        email,
+        senha,
+        consentimento_alertas: Boolean(consentimentoAlertas),
+      },
+    }),
 
   buscarLivros: ({ tipo, termo }) =>
     request(
@@ -127,4 +163,97 @@ export const api = {
 
   removerItem: (token, itemId) =>
     request(`/biblioteca/itens/${itemId}`, { method: 'DELETE', token }),
+
+  verificarMfa: (mfaToken, codigo) =>
+    request('/auth/mfa/verify', {
+      method: 'POST',
+      body: { mfa_token: mfaToken, codigo },
+    }),
+
+  configurarMfa: (token) =>
+    request('/auth/mfa/setup', { method: 'POST', token }),
+
+  habilitarMfa: (token, codigo) =>
+    request('/auth/mfa/enable', { method: 'POST', body: { codigo }, token }),
+
+  desabilitarMfa: (token, codigo) =>
+    request('/auth/mfa/disable', { method: 'POST', body: { codigo }, token }),
+
+  logout: (token) =>
+    request('/auth/logout', { method: 'POST', token }),
+
+  meuPerfil: (token) => request('/perfil', { token }),
+
+  atualizarPerfil: (token, payload) =>
+    request('/perfil', { method: 'PATCH', body: payload, token }),
+
+  listarConsentimentos: (token) =>
+    request('/perfil/consentimentos', { token }),
+
+  atualizarConsentimentos: (token, consentimentos) =>
+    request('/perfil/consentimentos', {
+      method: 'PUT',
+      body: { consentimentos },
+      token,
+    }),
+
+  exportarDados: (token, formato = 'json') =>
+    request(`/perfil/exportar?formato=${formato}`, {
+      token,
+      responseType: formato === 'csv' ? 'text' : undefined,
+    }),
+
+  excluirConta: (token, senha) =>
+    request('/perfil', {
+      method: 'DELETE',
+      body: { confirmacao: 'EXCLUIR', senha },
+      token,
+    }),
+
+  denunciar: (token, payload) =>
+    request('/denuncias', { method: 'POST', body: payload, token }),
+
+  // ------------------------- Administração -------------------------
+  adminTelemetria: (token) =>
+    request('/admin/telemetria/redis', { token }),
+
+  adminLimparFila: (token) =>
+    request('/admin/limpar-fila', { method: 'POST', token }),
+
+  adminExcluirChave: (token, chave) =>
+    request(`/admin/chaves/${encodeURIComponent(chave)}`, {
+      method: 'DELETE',
+      token,
+    }),
+
+  adminListarFontes: (token) =>
+    request('/admin/fontes', { token }),
+
+  adminCriarFonte: (token, payload) =>
+    request('/admin/fontes', { method: 'POST', body: payload, token }),
+
+  adminAtualizarFonte: (token, id, payload) =>
+    request(`/admin/fontes/${id}`, { method: 'PUT', body: payload, token }),
+
+  adminRemoverFonte: (token, id) =>
+    request(`/admin/fontes/${id}`, { method: 'DELETE', token }),
+
+  adminListarDenuncias: (token, status) =>
+    request(
+      `/admin/denuncias${status ? `?status=${encodeURIComponent(status)}` : ''}`,
+      { token },
+    ),
+
+  adminResolverDenuncia: (token, id, payload) =>
+    request(`/admin/denuncias/${id}`, {
+      method: 'PATCH',
+      body: payload,
+      token,
+    }),
+
+  adminAuditoria: (token, { limite = 100, acao = '' } = {}) => {
+    const params = new URLSearchParams({ limite: String(limite) });
+    if (acao) params.set('acao', acao);
+    return request(`/admin/auditoria?${params.toString()}`, { token });
+  },
 };

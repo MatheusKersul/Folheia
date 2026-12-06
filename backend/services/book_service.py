@@ -5,7 +5,12 @@ from fastapi import HTTPException, status
 import redis
 from sqlalchemy.orm import Session
 from core.config import TTL_LIVRO, TTL_NAO_ENCONTRADO
-from core.redis_client import redis_client
+from core.redis_client import (
+    redis_client,
+    redis_disponivel,
+    registrar_falha_redis,
+    registrar_sucesso_redis,
+)
 from crud.crud_book import find_book
 from schemas.book import RespostaLivros, OfertaLivro, RespostaBusca
 
@@ -26,6 +31,7 @@ async def buscar_livro_com_cache(
        para evitar sobrecarga (cache penetration / dog-piling).
     """
     r_client = cache_client or redis_client
+    usar_circuito = cache_client is None
 
     termo_limpo = (termo or "").strip()
     if not termo_limpo:
@@ -51,9 +57,15 @@ async def buscar_livro_com_cache(
     # 1. Consulta ao cache Redis (com fail-safe se o Redis estiver indisponível)
     cached_value = None
     try:
+        if usar_circuito and not redis_disponivel():
+            raise ConnectionError("circuito do Redis aberto por indisponibilidade recente")
         cached_value = r_client.get(chave_consulta)
+        if usar_circuito:
+            registrar_sucesso_redis()
     except Exception as err:
         print(f"[REDIS AVISO] Falha ao ler cache ({chave_consulta}): {err}")
+        if usar_circuito:
+            registrar_falha_redis()
         cached_value = None
 
     if cached_value == "null":
@@ -88,9 +100,15 @@ async def buscar_livro_com_cache(
     # 3. Trata livro não encontrado
     if not livro:
         try:
+            if usar_circuito and not redis_disponivel():
+                raise ConnectionError("circuito do Redis aberto")
             r_client.set(chave_consulta, "null", ex=TTL_NAO_ENCONTRADO)
+            if usar_circuito:
+                registrar_sucesso_redis()
             print(f"[REDIS SET NEGATIVO] Chave '{chave_consulta}' salva como 'null' (TTL {TTL_NAO_ENCONTRADO}s).")
         except Exception as err:
+            if usar_circuito:
+                registrar_falha_redis()
             print(f"[REDIS AVISO] Falha ao salvar marcador negativo: {err}")
 
         raise HTTPException(
@@ -102,9 +120,15 @@ async def buscar_livro_com_cache(
 
     # 4. Salva no cache com TTL padrão (1 hora)
     try:
+        if usar_circuito and not redis_disponivel():
+            raise ConnectionError("circuito do Redis aberto")
         r_client.set(chave_consulta, resposta.model_dump_json(), ex=TTL_LIVRO)
+        if usar_circuito:
+            registrar_sucesso_redis()
         print(f"[REDIS SET] Obra salva no cache com sucesso: '{chave_consulta}' (TTL {TTL_LIVRO}s).")
     except Exception as err:
+        if usar_circuito:
+            registrar_falha_redis()
         print(f"[REDIS AVISO] Falha ao salvar no cache: {err}")
 
     return resposta

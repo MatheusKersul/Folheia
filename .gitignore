@@ -1,5 +1,10 @@
 .env
 __pycache__
 .users.txt
-\.venv
-\acervo_data
+.venv
+acervo_data
+infra/.venv
+infra/certs/
+*.pyc
+node_modules
+.pytest_cache
