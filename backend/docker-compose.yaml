@@ -107,6 +107,13 @@ services:
     ports:
       - "8003:8003"
 
+  scraper-mercadolivre:
+    build: .
+    env_file: .env
+    command: python scraper_service_mercadolivre.py
+    ports:
+      - "8004:8004"
+
   frontend:
     build:
       context: ../frontend
