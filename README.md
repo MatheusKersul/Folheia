@@ -3,49 +3,6 @@ Sistema baseado em microsserviços na AWS para agregação de ofertas de livros 
 
 ---
 
-## 🔐 Segurança e Privacidade (PRD Capítulo 09)
-
-A branch `feature/security-prd` aplica os requisitos de segurança do PRD sem
-implementar primitivas criptográficas novas. Resumo do que está disponível:
-
-* **RBAC + ABAC**: rotas `/admin/*` exigem papel `admin`; a biblioteca pessoal
-  continua derivando o escopo do `sub` do token (proteção contra IDOR).
-* **MFA TOTP**: `POST /auth/mfa/setup` → `POST /auth/mfa/enable`; o login de
-  contas com MFA retorna `mfa_required` e exige `POST /auth/mfa/verify`.
-* **Privacidade/LGPD**: `/perfil` (consulta e edição), consentimentos,
-  exportação JSON/CSV e exclusão com anonimização (`soft delete`).
-* **Auditoria**: `audit_log` registra login, MFA, perfil, exportação, exclusão
-  e ações administrativas; consulta em `GET /admin/auditoria`.
-* **Antiabuso**: rate limiting por IP/token no FastAPI e placeholders de WAF;
-  política de senha mínima de 8 caracteres com letra e número.
-* **Administração**: `GET/POST/PUT/DELETE /admin/fontes` e
-  `GET/PATCH /admin/denuncias` com telas próprias no frontend.
-* **Retenção**: `scripts/purge_deleted_users.py` remove contas anonimizadas após
-  o prazo configurado.
-
-Itens de criptografia (TLS/ACM, KMS, HMAC de respostas e rotação de chaves)
-permanecem fora deste escopo, conforme decisão do time. O banco passa a ser
-provisionado como privado (`PUBLICLY_ACCESSIBLE=false`), Multi-AZ e com
-`DeletionProtection`, mas a topologia completa de sub-redes privadas + NAT é
-uma evolução da camada de infraestrutura.
-
-### Migração e testes
-
-```bash
-# Aplicar o schema novo (PostgreSQL/RDS)
-cd backend
-python database/migrate_security.py
-
-# Rodar a suíte (inclui test_security.py)
-python -m unittest discover -s tests -v
-```
-
-> Em produção, defina `APP_ENV=production`, `AUTH_SECRET` forte,
-> `REQUIRE_EMAIL_VERIFICATION=true`, `CORS_ORIGINS` com o domínio real e
-> `ENABLE_CHAOS_ENDPOINTS=false`.
-
----
-
 ## 📌 Histórico de Entregas
 
 ### Segunda Entrega: Conexão Cliente-Servidor e Deploy Inicial
@@ -269,4 +226,5 @@ Para executar a suíte de testes de integração e regras de negócio:
 ```powershell
 cd backend
 python -m unittest discover -s tests -v
+```
 ```
