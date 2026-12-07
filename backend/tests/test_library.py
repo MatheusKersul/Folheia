@@ -2,6 +2,7 @@ import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 # Adiciona o diretório backend ao sys.path
 backend_dir = Path(__file__).resolve().parent.parent
@@ -14,6 +15,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+import core.rate_limit_redis as rate_limit
 import database.replica_fallback as replica_fallback
 from core.config import JWT_ALGORITHM, JWT_SECRET_KEY
 from core.database import Base, get_db, get_db_read
@@ -48,6 +50,15 @@ class TestBibliotecaAPI(unittest.TestCase):
         cls._session_replica_original = replica_fallback.SessionReplica
         replica_fallback.SessionLocal = cls.TestSessionLocal
         replica_fallback.SessionReplica = cls.TestSessionLocal
+        # Isola os testes do Redis externo (usa fallback local em memória, sem alterar chaves reais).
+        cls._redis_patches = [
+            patch("core.rate_limit_redis.redis_disponivel", return_value=False),
+            patch("core.security.redis_disponivel", return_value=False),
+            patch("database.replica_fallback.redis_disponivel", return_value=False),
+        ]
+        for p in cls._redis_patches:
+            p.start()
+        rate_limit.resetar_rate_limit()
         cls.client = TestClient(app)
 
         # Duas obras oficiais no catálogo
@@ -95,9 +106,15 @@ class TestBibliotecaAPI(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        for p in getattr(cls, "_redis_patches", []):
+            p.stop()
+        rate_limit.resetar_rate_limit()
         replica_fallback.SessionLocal = cls._session_local_original
         replica_fallback.SessionReplica = cls._session_replica_original
         app.dependency_overrides.clear()
+
+    def setUp(self):
+        rate_limit.resetar_rate_limit()
 
     # ------------------------------ helpers ------------------------------
     @staticmethod

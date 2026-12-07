@@ -99,8 +99,13 @@ def processar_tarefa(
                 )
 
             except Exception as e:
-                classificar_erro(e)
-                queue_service.agendar_retry(tarefa, erro, queue_key = queue_service.catalog_queue_key)
+                erro = classificar_erro(e)
+                destino = queue_service.agendar_retry(
+                    tarefa, erro, queue_key=queue_service.queue_key
+                )
+                logging.warning(
+                    f"ISBN {isbn} falhou ao salvar no Redis ({erro.tipo}) -> enviado para {destino}"
+                )
 
             logging.info(
                 f"ISBN {isbn} busca feita com sucesso!"
@@ -139,7 +144,7 @@ def main():
 
     while RUNNING:
         try:
-            queue_service.promover_retries_prontos(queue_service.catalog_queue_key)
+            queue_service.promover_retries_prontos(queue_service.queue_key)
             # Emite batimento cardíaco para a telemetria do Admin saber que o worker está vivo
             queue_service.registrar_heartbeat(worker_id)
 

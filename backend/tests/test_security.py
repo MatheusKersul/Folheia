@@ -2,6 +2,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 backend_dir = Path(__file__).resolve().parent.parent
 if str(backend_dir) not in sys.path:
@@ -41,6 +42,14 @@ class TestSegurancaAPI(unittest.TestCase):
                 db.close()
 
         app.dependency_overrides[get_db] = override_get_db
+        # Isola os testes do Redis externo (usa fallback local em memória, sem alterar chaves reais).
+        cls._redis_patches = [
+            patch("core.rate_limit_redis.redis_disponivel", return_value=False),
+            patch("core.security.redis_disponivel", return_value=False),
+        ]
+        for p in cls._redis_patches:
+            p.start()
+        rate_limit.resetar_rate_limit()
         cls.client = TestClient(app)
 
         with cls.TestSessionLocal() as session:
@@ -66,6 +75,9 @@ class TestSegurancaAPI(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        for p in getattr(cls, "_redis_patches", []):
+            p.stop()
+        rate_limit.resetar_rate_limit()
         app.dependency_overrides.clear()
 
     def setUp(self):

@@ -1,6 +1,7 @@
 import unittest
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 # Adiciona o diretório backend ao sys.path
 backend_dir = Path(__file__).resolve().parent.parent
@@ -12,6 +13,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import sessionmaker
 
+import core.rate_limit_redis as rate_limit
 from core.database import Base, get_db, get_db_read
 from models.user import User
 from models.book import Edition
@@ -40,6 +42,15 @@ class TestFolheiaAPI(unittest.TestCase):
 
         app.dependency_overrides[get_db] = override_get_db
         app.dependency_overrides[get_db_read] = override_get_db
+        # Isola os testes do Redis externo (usa fallback local em memória, sem alterar chaves reais).
+        cls._redis_patches = [
+            patch("core.rate_limit_redis.redis_disponivel", return_value=False),
+            patch("core.security.redis_disponivel", return_value=False),
+            patch("services.book_service.redis_disponivel", return_value=False),
+        ]
+        for p in cls._redis_patches:
+            p.start()
+        rate_limit.resetar_rate_limit()
         cls.client = TestClient(app)
 
         # Popula um livro de exemplo para testes de busca
@@ -58,7 +69,13 @@ class TestFolheiaAPI(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        for p in getattr(cls, "_redis_patches", []):
+            p.stop()
+        rate_limit.resetar_rate_limit()
         app.dependency_overrides.clear()
+
+    def setUp(self):
+        rate_limit.resetar_rate_limit()
 
     def test_01_health_check(self):
         response = self.client.get("/testar-conexao")
