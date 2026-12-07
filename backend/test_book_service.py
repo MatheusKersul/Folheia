@@ -236,6 +236,41 @@ class TestBuscarPrecosOfertas(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resposta.ofertas[0].loja, "Amazon")
         client_class.assert_called_once_with()
 
+    def test_preserva_metadados_e_normaliza_capa_das_ofertas(self):
+        resultados = [
+            {
+                "loja": "Amazon",
+                "titulo": "Dom Casmurro - Edição Especial",
+                "autor": "Machado de Assis",
+                "preco": 39.90,
+                "link": "https://amazon.com.br/dom-casmurro",
+                "images_url": "https://m.media-amazon.com/images/I/capa.jpg",
+                "editora": "Companhia das Letras",
+                "disponibilidade": "Em estoque",
+            },
+            {
+                "loja": "Mercado Livre",
+                "titulo": "Dom Casmurro Capa Dura",
+                "autor": "Machado de Assis",
+                "preco": 34.50,
+                "link": "https://mercadolivre.com.br/dom-casmurro",
+                "images_url": ["https://http2.mlstatic.com/capa-ml.jpg"],
+                "editora": "Antofágica",
+            },
+        ]
+
+        ofertas = _preparar_ofertas(resultados)
+
+        self.assertEqual(len(ofertas), 2)
+        self.assertEqual(ofertas[0].loja, "Mercado Livre")
+        self.assertEqual(ofertas[0].titulo, "Dom Casmurro Capa Dura")
+        self.assertEqual(ofertas[0].images_url, "https://http2.mlstatic.com/capa-ml.jpg")
+        self.assertEqual(ofertas[1].loja, "Amazon")
+        self.assertEqual(ofertas[1].titulo, "Dom Casmurro - Edição Especial")
+        self.assertEqual(ofertas[1].images_url, "https://m.media-amazon.com/images/I/capa.jpg")
+        self.assertEqual(ofertas[1].autor, "Machado de Assis")
+        self.assertEqual(ofertas[1].editora, "Companhia das Letras")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -119,7 +119,7 @@ function Header() {
               onClick={fecharMenus}
             >
               <ShoppingBag />
-              Amazon
+              Scrapers
             </NavLink>
           )}
           {linkBiblioteca}
@@ -261,7 +261,7 @@ function Header() {
               onClick={fecharMenus}
             >
               <ShoppingBag />
-              Scraper Amazon
+              Scrapers
             </NavLink>
           )}
 

@@ -222,11 +222,30 @@ def _preparar_ofertas(resultados: list) -> list[OfertaLivro]:
 
         urls_processadas.add(url_normalizada)
 
+        imagem_bruta = resultado.get("images_url")
+        images_url = None
+        if isinstance(imagem_bruta, str):
+            images_url = imagem_bruta.strip() or None
+        elif isinstance(imagem_bruta, list):
+            images_url = next(
+                (item.strip() for item in imagem_bruta if isinstance(item, str) and item.strip()),
+                None,
+            )
+
         ofertas_validas.append(
             OfertaLivro(
                 loja=loja.strip(),
                 preco=preco_float,
-                link=link.strip()
+                link=link.strip(),
+                titulo=resultado.get("titulo"),
+                autor=resultado.get("autor"),
+                disponibilidade=resultado.get("disponibilidade"),
+                isbn_13=resultado.get("isbn_13"),
+                editora=resultado.get("editora"),
+                data_publicacao=resultado.get("data_publicacao"),
+                formato=resultado.get("formato"),
+                num_paginas=resultado.get("num_paginas"),
+                images_url=images_url,
             )
         )
 
