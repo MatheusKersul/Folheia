@@ -1,15 +1,3 @@
-"""Testes automatizados de tolerância a falhas do Folheia.
-
-Cobre:
-- Classificação dos 5 modelos de falha (Tanenbaum) em core/errors.py;
-- Retry com backoff exponencial, promoção de retries, DLQ e locks em QueueService;
-- Failover entre instâncias e classificação de erros no ScraperClient;
-- Tratamento de falhas transitórias e permanentes em worker.py e catalog_worker.py;
-- Circuit breaker do Redis, fallback em memória do rate limit, degradação graciosa
-  de book_service/replica_fallback e respostas 200/503 de /health.
-
-Todos os testes rodam totalmente isolados em memória (sem tocar no Redis/RDS real).
-"""
 from __future__ import annotations
 
 import asyncio
@@ -340,10 +328,10 @@ class TestQueueServiceRetryDLQ(unittest.TestCase):
 
 class TestScraperClientFailover(unittest.TestCase):
     def _client_com_instancias(self, instancias: list[dict]) -> ScraperClient:
-        client = ScraperClient.__new__(ScraperClient)
-        client.discovery = MagicMock()
-        client.discovery.discover_instances.return_value = instancias
-        return client
+        discovery_mock = MagicMock()
+        discovery_mock.discover_instances.return_value = instancias
+        with patch("services.scraper_client.ServiceDiscovery", return_value=discovery_mock):
+            return ScraperClient()
 
     def test_01_sem_instancias_lanca_falha_parada(self):
         client = self._client_com_instancias([])

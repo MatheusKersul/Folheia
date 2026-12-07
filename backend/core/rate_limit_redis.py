@@ -1,10 +1,3 @@
-"""Rate limiting distribuído (Redis) com fallback local em memória.
-
-O Redis é a fonte principal para limitar por IP/token entre réplicas da API.
-Se o Redis estiver indisponível, a aplicação NÃO fica sem proteção: entra o
-fallback de janela deslizante em memória, válido para o processo atual. Em
-produção o AWS WAF continua sendo a primeira linha de defesa na borda.
-"""
 import hashlib
 import logging
 import threading

@@ -14,11 +14,13 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import core.rate_limit_redis as rate_limit
+import routers.scrap as scrap_router
 from core.database import Base, get_db
 from core.security import gerar_codigo_totp, gerar_hash_senha
 from models.book import Edition
 from models.user import User
 from server import app
+from services.queue_service import QueueService
 
 
 class TestSegurancaAPI(unittest.TestCase):
@@ -334,6 +336,106 @@ class TestSegurancaAPI(unittest.TestCase):
             rate_limit.REGRAS = regras_originais
             rate_limit.REGRA_PADRAO = regra_padrao_original
             rate_limit.resetar_rate_limit()
+
+    # -------------------------- Scraper /scp/* --------------------------
+    def test_10_scraper_rotas_exigem_autenticacao(self):
+        self.assertEqual(
+            self.client.post("/scp/enfileirar", json={"isbn": "9788594540188"}).status_code,
+            401,
+        )
+        self.assertEqual(self.client.get("/scp/status/9788594540188").status_code, 401)
+        self.assertEqual(self.client.get("/scp/fila/tamanho").status_code, 401)
+        self.assertEqual(self.client.get("/scp/fila/teste").status_code, 401)
+        self.assertEqual(self.client.post("/scp/chaves/deletar_chaves").status_code, 401)
+
+    def test_11_scraper_rbac_usuario_comum_e_admin(self):
+        from tests.test_fault_tolerance import FakeRedis
+
+        fake_redis = FakeRedis()
+        fake_queue = QueueService(client=fake_redis)
+        token_comum = self._registrar_e_logar("LeitorScp", "leitor.scp@folheia.test")
+        token_admin = self._login_admin()
+
+        with patch.object(scrap_router, "queue_service", fake_queue), patch.object(
+            scrap_router, "redis_client", fake_redis
+        ):
+            # Usuário comum pode enfileirar (sem prioridade) e consultar status
+            enfileirar_ok = self.client.post(
+                "/scp/enfileirar",
+                json={"isbn": "9788594540188", "prioridade": False},
+                headers=self._auth(token_comum),
+            )
+            self.assertEqual(enfileirar_ok.status_code, 202, enfileirar_ok.text)
+            self.assertEqual(enfileirar_ok.json()["status"], "enfileirado")
+
+            status_ok = self.client.get(
+                "/scp/status/9788594540188",
+                headers=self._auth(token_comum),
+            )
+            self.assertEqual(status_ok.status_code, 200, status_ok.text)
+
+            # Usuário comum é bloqueado em prioridade=True e nas rotas administrativas
+            prioridade_negada = self.client.post(
+                "/scp/enfileirar",
+                json={"isbn": "9788535902778", "prioridade": True},
+                headers=self._auth(token_comum),
+            )
+            self.assertEqual(prioridade_negada.status_code, 403)
+            self.assertEqual(
+                self.client.get("/scp/fila/tamanho", headers=self._auth(token_comum)).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.get("/scp/fila/teste", headers=self._auth(token_comum)).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    "/scp/chaves/deletar_chaves", headers=self._auth(token_comum)
+                ).status_code,
+                403,
+            )
+
+            # Admin pode enfileirar com prioridade, inspecionar fila, rodar lote e limpar chaves
+            prioridade_admin = self.client.post(
+                "/scp/enfileirar",
+                json={"isbn": "9788535902778", "prioridade": True},
+                headers=self._auth(token_admin),
+            )
+            self.assertEqual(prioridade_admin.status_code, 202, prioridade_admin.text)
+
+            tamanho = self.client.get("/scp/fila/tamanho", headers=self._auth(token_admin))
+            self.assertEqual(tamanho.status_code, 200)
+            self.assertGreaterEqual(tamanho.json()["total_pendentes"], 2)
+
+            lote = self.client.get("/scp/fila/teste", headers=self._auth(token_admin))
+            self.assertEqual(lote.status_code, 200, lote.text)
+            self.assertEqual(lote.json()["total_enviados"], len(scrap_router.lista_isbns))
+
+            # Popula uma chave de resultado de teste e remove como admin
+            chave_teste = fake_queue._chave_resultado(
+                scrap_router.normalizar_isbn(scrap_router.lista_isbns[0])
+            )
+            fake_redis.set(chave_teste, "[]")
+            exclusao = self.client.post(
+                "/scp/chaves/deletar_chaves", headers=self._auth(token_admin)
+            )
+            self.assertEqual(exclusao.status_code, 200, exclusao.text)
+            self.assertEqual(exclusao.json()["removidas"], 1)
+
+        auditoria_lote = self.client.get(
+            "/admin/auditoria?acao=admin.scp.teste_lote",
+            headers=self._auth(token_admin),
+        )
+        self.assertEqual(auditoria_lote.status_code, 200)
+        self.assertTrue(auditoria_lote.json()["registros"])
+
+        auditoria_del = self.client.get(
+            "/admin/auditoria?acao=admin.scp.chaves_excluidas",
+            headers=self._auth(token_admin),
+        )
+        self.assertEqual(auditoria_del.status_code, 200)
+        self.assertTrue(auditoria_del.json()["registros"])
 
 
 if __name__ == "__main__":

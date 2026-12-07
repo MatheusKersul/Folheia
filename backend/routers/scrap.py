@@ -1,11 +1,16 @@
 import re
 from typing import Optional
-from fastapi import APIRouter, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
-from services.queue_service import QueueService
-from schemas.scrap import ScrapeStatusResponse
+from core.audit import registrar_auditoria
+from core.database import get_db
+from core.deps import get_current_admin, get_current_user
 from core.redis_client import redis_client
+from models.user import User
+from schemas.scrap import ScrapeStatusResponse
+from services.queue_service import QueueService
 
 router = APIRouter(prefix="/scp", tags=["Scrapper"])
 queue_service = QueueService()
@@ -32,12 +37,22 @@ def normalizar_isbn(isbn: str) -> str:
     return limpo
 
 @router.post("/enfileirar", response_model=ScrapeResponse, status_code=status.HTTP_202_ACCEPTED)
-async def enfileirar_scraping(requisicao: ScrapeRequest):
+async def enfileirar_scraping(
+    requisicao: ScrapeRequest,
+    usuario: User = Depends(get_current_user),
+):
     """
     Recebe um ISBN e enfileira para os workers processarem em segundo plano.
+    - Exige usuário autenticado; ``prioridade=True`` é restrita a administradores.
     - Se o ISBN já estiver sob processamento (lock ativo), avisa sem duplicar trabalho.
     - Retorna HTTP 202 imediatamente sem prender a conexão.
     """
+    if requisicao.prioridade and (usuario.permissoes or "usuario").strip().lower() != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Apenas administradores podem enfileirar com prioridade.",
+        )
+
     isbn_limpo = normalizar_isbn(requisicao.isbn)
     ja_na_fila = queue_service.check_chave_temp(isbn_limpo)
     em_processamento = queue_service.lock_ativo(isbn_limpo)
@@ -83,7 +98,10 @@ async def enfileirar_scraping(requisicao: ScrapeRequest):
             summary="Consulta o status e resultado do scraping",
             description="Verifica se o scrapping do isbn está em andamento ou retorna as ofertas capturadas"
             )
-async def status_scraping(isbn: str):
+async def status_scraping(
+    isbn: str,
+    usuario: User = Depends(get_current_user),
+):
     """
     Verifica se um ISBN específico está atualmente sendo processado por algum worker.
     """
@@ -110,7 +128,7 @@ async def status_scraping(isbn: str):
     )
 
 @router.get("/fila/tamanho")
-async def tamanho_fila():
+async def tamanho_fila(admin: User = Depends(get_current_admin)):
     """
     Retorna a quantidade de tarefas pendentes na fila do Redis.
     """
@@ -133,20 +151,32 @@ lista_isbns = [
 ]
 
 @router.get("/fila/teste", summary="Executa teste em lote enfileirando livros populares")
-async def executar_teste():
+async def executar_teste(
+    request: Request,
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
     """
-    Rota de teste para simular carga e enfileirar uma lista de ISBNs populares.
+    Rota administrativa de teste para simular carga e enfileirar uma lista de ISBNs populares.
     Retorna o status de cada livro (enfileirado, já em cache ou em andamento).
     """
     resultados = []
     for item in lista_isbns:
         req = ScrapeRequest(isbn=item, scp="amazon", prioridade=False)
-        resposta = await enfileirar_scraping(req)
+        resposta = await enfileirar_scraping(req, usuario=admin)
         resultados.append({
             "isbn": resposta.isbn,
             "status": resposta.status,
             "mensagem": resposta.mensagem
         })
+    registrar_auditoria(
+        db,
+        "admin.scp.teste_lote",
+        usuario_id=admin.id,
+        request=request,
+        detalhes={"total_enviados": len(lista_isbns)},
+    )
+    db.commit()
     return {
         "mensagem": "Teste em lote processado com sucesso.",
         "total_enviados": len(lista_isbns),
@@ -155,11 +185,27 @@ async def executar_teste():
     }
 
 @router.post("/chaves/deletar_chaves")
-def excluir_chaves_cache():
-
+def excluir_chaves_cache(
+    request: Request,
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    removidas = 0
     for item in lista_isbns:
         chave = queue_service._chave_resultado(normalizar_isbn(item))
-        removido = bool(redis_client.delete(chave))
-    if not removido:
+        removidas += int(redis_client.delete(chave))
+    if removidas == 0:
         raise HTTPException(status_code=404, detail="Chave não encontrada no Redis.")
-    return {"status": "sucesso", "mensagem": f"chaves de teste excluidas com sucesso"}
+    registrar_auditoria(
+        db,
+        "admin.scp.chaves_excluidas",
+        usuario_id=admin.id,
+        request=request,
+        detalhes={"removidas": removidas},
+    )
+    db.commit()
+    return {
+        "status": "sucesso",
+        "mensagem": "chaves de teste excluidas com sucesso",
+        "removidas": removidas,
+    }

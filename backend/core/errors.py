@@ -1,7 +1,4 @@
 """
-Classificação de falhas do Folheia segundo os 5 modelos clássicos de
-Sistemas Distribuídos (Tanenbaum):
-
 1. Falha de parada (Crash)
 2. Falha de omissão (Recebimento / Envio)
 3. Falha de temporização (Timing)
