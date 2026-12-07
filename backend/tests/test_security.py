@@ -437,6 +437,52 @@ class TestSegurancaAPI(unittest.TestCase):
         self.assertEqual(auditoria_del.status_code, 200)
         self.assertTrue(auditoria_del.json()["registros"])
 
+    def test_12_buscar_precos_exige_autenticacao_e_retorna_metadados(self):
+        from unittest.mock import MagicMock
+
+        from core.errors import FalhaParada
+
+        sem_auth = self.client.get("/buscar-precos?tipo=titulo&termo=Duna")
+        self.assertEqual(sem_auth.status_code, 401)
+
+        token = self._registrar_e_logar("LeitorPreco", "leitor.preco@folheia.test")
+
+        scraper_mock = MagicMock()
+        scraper_mock.executar_busca_por_titulo.return_value = [
+            {
+                "loja": "Amazon",
+                "titulo": "Duna",
+                "autor": "Frank Herbert",
+                "preco": 69.9,
+                "link": "https://www.amazon.com.br/dp/857657313X",
+                "disponibilidade": "Em estoque",
+                "editora": "Aleph",
+                "images_url": "https://m.media-amazon.com/images/I/capa.jpg",
+            }
+        ]
+        with patch("services.book_service.ScraperClient", return_value=scraper_mock):
+            ok = self.client.get(
+                "/buscar-precos?tipo=titulo&termo=Duna",
+                headers=self._auth(token),
+            )
+        self.assertEqual(ok.status_code, 200, ok.text)
+        ofertas = ok.json()["ofertas"]
+        self.assertEqual(len(ofertas), 1)
+        self.assertEqual(ofertas[0]["titulo"], "Duna")
+        self.assertEqual(ofertas[0]["autor"], "Frank Herbert")
+        self.assertEqual(ofertas[0]["editora"], "Aleph")
+        self.assertEqual(ofertas[0]["images_url"], "https://m.media-amazon.com/images/I/capa.jpg")
+        self.assertEqual(ofertas[0]["link"], "https://www.amazon.com.br/dp/857657313X")
+
+        scraper_fora = MagicMock()
+        scraper_fora.executar_scraping.side_effect = FalhaParada("Scraper indisponível")
+        with patch("services.book_service.ScraperClient", return_value=scraper_fora):
+            indisponivel = self.client.get(
+                "/buscar-precos?tipo=isbn&termo=9788576573135",
+                headers=self._auth(token),
+            )
+        self.assertEqual(indisponivel.status_code, 503)
+
 
 if __name__ == "__main__":
     unittest.main()

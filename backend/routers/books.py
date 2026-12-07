@@ -2,6 +2,8 @@ from typing import Optional
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from core.database import get_db_read
+from core.deps import get_current_user
+from models.user import User
 from schemas.book import RespostaLivros, RespostaBusca
 from services.book_service import buscar_livro_com_cache, buscar_precos_ofertas
 
@@ -27,6 +29,10 @@ async def rota_buscar_livros(
 @router.get("/buscar-precos", response_model=RespostaBusca)
 async def rota_buscar_precos(
     tipo: str,
-    termo: str
+    termo: str,
+    usuario: User = Depends(get_current_user),
 ):
+    """
+    Consulta ofertas e metadados extraídos pelo scraper da Amazon (requer autenticação).
+    """
     return await buscar_precos_ofertas(tipo=tipo, termo=termo)

@@ -2,10 +2,19 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict
 
 class OfertaLivro(BaseModel):
-    """Representa a oferta de preço de um livro em determinado e-commerce."""
+    """Representa a oferta de preço e os metadados extraídos de um livro em determinado e-commerce."""
     loja: str
     preco: float
     link: str
+    titulo: Optional[str] = None
+    autor: Optional[str] = None
+    disponibilidade: Optional[str] = None
+    isbn_13: Optional[str] = None
+    editora: Optional[str] = None
+    data_publicacao: Optional[str] = None
+    formato: Optional[str] = None
+    num_paginas: Optional[int] = None
+    images_url: Optional[str] = None
 
 
 class RespostaLivros(BaseModel):
