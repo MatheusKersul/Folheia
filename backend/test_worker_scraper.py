@@ -1,7 +1,7 @@
+
 from dotenv import load_dotenv
 
 from services.queue_service import QueueService
-from services.scraper_client import ScraperClient
 from worker import processar_tarefa
 
 
@@ -10,7 +10,8 @@ load_dotenv()
 
 class QueueServiceTeste(QueueService):
     def __init__(self):
-        pass
+        self.queue_key = "queue:scrape"
+        self.catalog_queue_key = "queue:catalog:ingest"
 
     def lock_isbn(self, isbn, ttl=120):
         class LockTeste:
@@ -27,10 +28,46 @@ class QueueServiceTeste(QueueService):
         print(f"Chave temporária removida: {isbn}")
 
     def salvar_resultado(self, isbn, dados, ttl=86400):
-        print(f"Resultado salvo para {isbn}: {len(dados)} ofertas")
+        print(
+            f"Resultado salvo para ISBN {isbn}: "
+            f"{len(dados)} ofertas"
+        )
+
+    def registrar_metrica_tarefa(
+        self,
+        worker_id,
+        isbn,
+        duracao_segundos,
+        sucesso=True,
+        num_ofertas=0
+    ):
+        print(
+            f"Métrica registrada: ISBN {isbn}, "
+            f"sucesso={sucesso}, ofertas={num_ofertas}, "
+            f"duração={duracao_segundos}s"
+        )
+
+    def enfileirar_ingestao_catalogo(self, isbn, dados):
+        print(
+            f"ISBN {isbn} enfileirado para ingestão "
+            f"com {len(dados)} ofertas"
+        )
 
 
-scraper_client = ScraperClient()
+class ScraperClientTeste:
+    def executar_scraping(self, isbn):
+        print(f"Simulando scraping do ISBN {isbn}")
+
+        return [
+            {
+                "loja": "Amazon",
+                "preco": 39.90,
+                "link": "https://amazon.com.br/livro"
+            }
+        ]
+
+
+scraper_client = ScraperClientTeste()
 queue_service = QueueServiceTeste()
 
 tarefa = {

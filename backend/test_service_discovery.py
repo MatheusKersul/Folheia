@@ -1,3 +1,4 @@
+
 import logging
 
 from services.service_discovery import ServiceDiscovery
@@ -11,33 +12,31 @@ logging.basicConfig(
 
 discovery = ServiceDiscovery()
 
-
-print("Testando acesso ao Cloud Map...")
-
-
-instancias = discovery.discover_instances(
-    "scraper-amazon"
-)
+servicos = [
+    "scraper-amazon",
+    "scraper-mercadolivre",
+]
 
 
-print(f"\nInstâncias encontradas: {len(instancias)}")
+for servico in servicos:
 
+    print(f"\nTestando serviço: {servico}")
 
-for instancia in instancias:
-    print("\nInstância:")
+    instancias = discovery.discover_instances(servico)
 
-    print(
-        f"  ID: {instancia.get('InstanceId')}"
-    )
+    print(f"Instâncias encontradas: {len(instancias)}")
 
-    print(
-        f"  IP: {instancia.get('Attributes', {}).get('AWS_INSTANCE_IPV4')}"
-    )
+    for instancia in instancias:
+        print("\nInstância:")
 
-    print(
-        f"  Porta: {instancia.get('Attributes', {}).get('AWS_INSTANCE_PORT')}"
-    )
+        print(f"  ID: {instancia.get('InstanceId')}")
 
-    print(
-        f"  Status: {instancia.get('HealthStatus')}"
-    )
+        print(
+            f"  IP: {instancia.get('Attributes', {}).get('AWS_INSTANCE_IPV4')}"
+        )
+
+        print(
+            f"  Porta: {instancia.get('Attributes', {}).get('AWS_INSTANCE_PORT')}"
+        )
+
+        print(f"  Status: {instancia.get('HealthStatus')}")

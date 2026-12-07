@@ -1,24 +1,35 @@
+# Serviço de scraping do Mercado Livre
+import logging
 import os
+import time
+
 import requests
 from dotenv import load_dotenv
 
+
 load_dotenv()
 
+logger = logging.getLogger("folheia.scraper.mercado_livre")
+
 API_KEY = os.getenv("BRIGHTDATA_API_KEY")
+COLLECTOR_ID = os.getenv("BRIGHTDATA_MERCADO_LIVRE_COLLECTOR_ID")
 
 DATASET_ID = "gd_m7re62tb1w88ymy86r"
+
+BASE_URL = "https://api.brightdata.com"
 
 HEADERS = {
     "Authorization": f"Bearer {API_KEY}",
     "Content-Type": "application/json",
 }
 
-# =========================================================
+INTERVALO_POLLING = 2
+TIMEOUT_COLETA = 180
+
 #                  BUSCA POR URL NO BRIGHT DATA
-# =========================================================
 
 def buscar_por_url(url_produto):
-    endpoint = "https://api.brightdata.com/datasets/v3/scrape"
+    endpoint = f"{BASE_URL}/datasets/v3/scrape"
 
     parametros = {
         "dataset_id": DATASET_ID,
@@ -42,13 +53,192 @@ def buscar_por_url(url_produto):
     )
 
 
-# =========================================================
-#              BUSCA DE ANÚNCIOS PELO ISBN
-# =========================================================
+#NOVA BUSCA POR TÍTULO
 
+
+def executar_scraper_por_titulo(titulo: str) -> list[dict]:
+    """
+    Pesquisa livros pelo título usando o coletor do
+    Mercado Livre configurado na Bright Data Scraper Studio.
+    """
+
+    if not API_KEY:
+        raise RuntimeError("BRIGHTDATA_API_KEY não configurada.")
+
+    if not COLLECTOR_ID:
+        raise RuntimeError(
+            "BRIGHTDATA_MERCADO_LIVRE_COLLECTOR_ID não configurado."
+        )
+
+    if not titulo or not titulo.strip():
+        raise ValueError("O título do livro não foi informado.")
+
+    inicio = time.perf_counter()
+
+    #1. Inicia a coleta
+    resposta = requests.post(
+        f"{BASE_URL}/dca/trigger",
+        params={
+            "collector": COLLECTOR_ID,
+        },
+        headers=HEADERS,
+        json=[
+            {
+                "title_or_isbn": titulo.strip(),
+            }
+        ],
+        timeout=60,
+    )
+
+    if not resposta.ok:
+        raise RuntimeError(
+            f"Erro Bright Data ({resposta.status_code}): "
+            f"{resposta.text}"
+        )
+
+    collection_id = resposta.json().get("collection_id")
+
+    if not collection_id:
+        raise RuntimeError(
+            "Bright Data não retornou um collection_id."
+        )
+
+    logger.info(
+        "Coleta Mercado Livre iniciada. ID: %s",
+        collection_id,
+    )
+
+    #2. Aguarda a conclusão da coleta
+    while time.perf_counter() - inicio < TIMEOUT_COLETA:
+
+        resultado = requests.get(
+            f"{BASE_URL}/dca/dataset",
+            params={
+                "id": collection_id,
+                "format": "json",
+            },
+            headers=HEADERS,
+            timeout=60,
+        )
+
+        if resultado.status_code == 202:
+            time.sleep(INTERVALO_POLLING)
+            continue
+
+        resultado.raise_for_status()
+
+        dados = resultado.json()
+
+        if isinstance(dados, dict):
+            dados = [dados]
+
+        if not isinstance(dados, list):
+            raise RuntimeError(
+                "Formato inesperado na resposta da Bright Data."
+            )
+
+        #3. Extrai os produtos retornados pelo coletor
+        produtos = []
+
+        for item in dados:
+            if not isinstance(item, dict):
+                continue
+
+            if isinstance(item.get("produtos"), list):
+                produtos.extend(item["produtos"])
+
+            elif item.get("titulo") or item.get("preco") is not None:
+                produtos.append(item)
+
+        logger.info(
+            "Coleta Mercado Livre concluída em %.2fs. Produtos: %s",
+            time.perf_counter() - inicio,
+            len(produtos),
+        )
+
+        return produtos
+
+    raise TimeoutError(
+        f"A coleta Mercado Livre excedeu {TIMEOUT_COLETA} segundos. "
+        f"Collection ID: {collection_id}"
+    )
+
+#NORMALIZAR RESULTADO DA BUSCA POR TÍTULO
+
+def normalizar_resultado_mercado_livre(
+    produto: dict,
+) -> dict | None:
+    """
+    Converte o resultado do Scraper Studio para o formato
+    de ofertas utilizado pelo Folheia.
+    """
+
+    preco = produto.get("preco")
+
+    try:
+        preco_float = float(preco)
+    except (TypeError, ValueError):
+        logger.warning(
+            "Produto descartado por não possuir preço válido: %s",
+            produto.get("titulo"),
+        )
+        return None
+
+    if preco_float <= 0:
+        logger.warning(
+            "Produto descartado por possuir preço inválido: %s",
+            produto.get("titulo"),
+        )
+        return None
+
+    titulo = produto.get("titulo")
+    link = produto.get("link")
+
+    if not titulo or not link:
+        logger.warning(
+            "Produto descartado por não possuir título ou link."
+        )
+        return None
+
+    return {
+        "loja": "Mercado Livre",
+        "titulo": titulo,
+        "autor": produto.get("autor"),
+        "preco": preco_float,
+        "link": link,
+        "images_url": produto.get("images_url") or [],
+        "editora": produto.get("editora"),
+        "disponibilidade": produto.get("disponibilidade"),
+        "vendedor": produto.get("vendedor"),
+    }
+
+#FUNÇÃO PRINCIPAL DA BUSCA POR TÍTULO
+
+def executar_scraping_mercado_livre_por_titulo(
+    titulo: str,
+) -> list[dict]:
+    """
+    Executa a busca por título e devolve ofertas normalizadas.
+    """
+
+    produtos = executar_scraper_por_titulo(titulo)
+
+    ofertas = []
+
+    for produto in produtos:
+        if not isinstance(produto, dict):
+            continue
+
+        oferta = normalizar_resultado_mercado_livre(produto)
+
+        if oferta:
+            ofertas.append(oferta)
+
+    return ofertas
+
+#BUSCA DE ANÚNCIOS PELO ISBN
 
 def buscar_urls_por_isbn(isbn):
-    import requests
     from bs4 import BeautifulSoup
 
     isbn_limpo = isbn.strip().replace("-", "").replace(" ", "")
@@ -75,22 +265,27 @@ def buscar_urls_por_isbn(isbn):
 
     soup = BeautifulSoup(resposta.text, "html.parser")
 
-    print(f"Elementos de resultado encontrados: "
-          f"{len(soup.select('li.ui-search-layout__item'))}")
-    print(f"Links de título encontrados: "
-          f"{len(soup.select('a.poly-component__title, a.ui-search-link'))}")
+    print(
+        f"Elementos de resultado encontrados: "
+        f"{len(soup.select('li.ui-search-layout__item'))}"
+    )
+    print(
+        f"Links de título encontrados: "
+        f"{len(soup.select('a.poly-component__title, a.ui-search-link'))}"
+    )
 
     print("\nInício do título da página:")
-    print(soup.title.get_text(" ", strip=True) if soup.title else "(sem título)")
+    print(
+        soup.title.get_text(" ", strip=True)
+        if soup.title else "(sem título)"
+    )
 
     print("\nTrecho inicial do HTML recebido:")
     print(resposta.text[:1200])
 
     return []
 
-# =========================================================
-#            EXTRAIR CARACTERÍSTICA DO LIVRO
-# =========================================================
+#EXTRAIR CARACTERÍSTICA DO LIVRO
 
 def buscar_caracteristica(produto, nome):
     caracteristicas = produto.get("product_features") or []
@@ -104,9 +299,9 @@ def buscar_caracteristica(produto, nome):
     return None
 
 
-# =========================================================
-#                   EXIBIR PRODUTO
-# =========================================================
+
+#EXIBIR PRODUTO
+
 
 def mostrar_produto(produto, numero=None, isbn_pesquisado=None):
     print()
@@ -176,7 +371,10 @@ def mostrar_produto(produto, numero=None, isbn_pesquisado=None):
     print(f"ISBN:            {isbn or 'Não informado'}")
 
     if isbn_retornado is None and isbn_pesquisado:
-        print("                 (ISBN pesquisado; não confirmado no anúncio)")
+        print(
+            "                 "
+            "(ISBN pesquisado; não confirmado no anúncio)"
+        )
 
     print(f"Identificador:   {identificador or 'Não informado'}")
     print(f"Autor:           {autor or 'Não informado'}")
@@ -201,9 +399,7 @@ def mostrar_produto(produto, numero=None, isbn_pesquisado=None):
     print("=" * 65)
 
 
-# =========================================================
-#               INTERPRETAR RESPOSTA DO SCRAPER
-# =========================================================
+#INTERPRETAR RESPOSTA DO SCRAPER
 
 def interpretar_resposta(resposta):
     if resposta.status_code != 200:
@@ -242,10 +438,7 @@ def interpretar_resposta(resposta):
         and (produto.get("title") or produto.get("product_id"))
     ]
 
-
-# =========================================================
-#                 BUSCA POR URL
-# =========================================================
+#BUSCA POR URL
 
 def executar_busca_url():
     url = input("Cole a URL do anúncio: ").strip()
@@ -265,9 +458,7 @@ def executar_busca_url():
     produtos = interpretar_resposta(resposta)
     exibir_resultados(produtos)
 
-# =========================================================
-#                 BUSCA POR ISBN
-# =========================================================
+#BUSCA POR ISBN
 
 def executar_busca_isbn():
     isbn = input("Digite o ISBN do livro: ").strip()
@@ -339,10 +530,6 @@ def executar_busca_isbn():
 
     print("\nBusca concluída.")
 
-# =========================================================
-#                EXIBIR RESULTADOS
-# =========================================================
-
 def exibir_resultados(produtos):
     if not produtos:
         print("Nenhum produto válido foi encontrado.")
@@ -361,10 +548,6 @@ def exibir_resultados(produtos):
         mostrar_produto(produto, numero=i)
 
     print("\nBusca concluída.")
-
-# =========================================================
-#                         MENU
-# =========================================================
 
 def main():
     print("=" * 65)
@@ -388,6 +571,7 @@ def main():
         executar_busca_isbn()
     else:
         print("Opção inválida.")
+
 
 if __name__ == "__main__":
     main()

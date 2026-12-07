@@ -1,11 +1,12 @@
 import asyncio
 import logging
+import math
+from urllib.parse import urlsplit, urlunsplit
 from typing import Optional
 from fastapi import HTTPException, status
 import redis
 from sqlalchemy.orm import Session
 from core.config import TTL_LIVRO, TTL_NAO_ENCONTRADO
-from core.errors import ErroFolheia, FalhaParada, FalhaTemporizacao, FalhaValor
 from core.redis_client import (
     redis_client,
     redis_disponivel,
@@ -136,78 +137,193 @@ async def buscar_livro_com_cache(
     return resposta
 
 
+def _normalizar_url_oferta(url: str) -> str | None:
+    """Normaliza a URL para identificar ofertas duplicadas."""
+
+    if not isinstance(url, str) or not url.strip():
+        return None
+
+    try:
+        partes = urlsplit(url.strip())
+
+        if (
+            partes.scheme.lower() not in ("http", "https")
+            or not partes.netloc
+            or not partes.hostname
+        ):
+            return None
+
+        return urlunsplit((
+            partes.scheme.lower(),
+            partes.netloc.lower(),
+            partes.path.rstrip("/") or "/",
+            partes.query,
+            ""
+        ))
+
+    except (ValueError, AttributeError):
+        return None
+
+
+def _preparar_ofertas(resultados: list) -> list[OfertaLivro]:
+    """
+    Valida, remove duplicatas por URL e ordena as ofertas pelo preço.
+    """
+
+    ofertas_validas = []
+    urls_processadas = set()
+
+    for resultado in resultados:
+        if not isinstance(resultado, dict):
+            continue
+
+        loja = resultado.get("loja")
+        link = resultado.get("link")
+        preco = resultado.get("preco")
+
+        if not isinstance(loja, str) or not loja.strip():
+            logger.warning("Oferta descartada: loja não informada.")
+            continue
+
+        url_normalizada = _normalizar_url_oferta(link)
+
+        if url_normalizada is None:
+            logger.warning(
+                "Oferta descartada por URL inválida: %s",
+                link
+            )
+            continue
+
+        if isinstance(preco, bool):
+            continue
+
+        try:
+            preco_float = float(preco)
+        except (TypeError, ValueError, OverflowError):
+            logger.warning(
+                "Oferta descartada por preço inválido: %s",
+                preco
+            )
+            continue
+
+        if not math.isfinite(preco_float) or preco_float <= 0:
+            logger.warning(
+                "Oferta descartada por preço inválido: %s",
+                preco
+            )
+            continue
+
+        if url_normalizada in urls_processadas:
+            logger.info(
+                "Oferta duplicada descartada: %s",
+                link
+            )
+            continue
+
+        urls_processadas.add(url_normalizada)
+
+        ofertas_validas.append(
+            OfertaLivro(
+                loja=loja.strip(),
+                preco=preco_float,
+                link=link.strip()
+            )
+        )
+
+    ofertas_validas.sort(key=lambda oferta: oferta.preco)
+
+    return ofertas_validas
+
 
 async def buscar_precos_ofertas(
     tipo: str,
     termo: str
 ) -> RespostaBusca:
     """
-    Busca ofertas na Amazon por ISBN ou título preservando os metadados extraídos.
-    """
-    tipo_limpo = (tipo or "").strip().lower()
-    termo_limpo = (termo or "").strip()
+    Busca ofertas na Amazon e no Mercado Livre por título.
+    Para ISBN, consulta somente a Amazon.
 
-    if tipo_limpo not in ("isbn", "titulo"):
+    Os resultados são validados, deduplicados e ordenados
+    pelo menor preço antes de serem entregues ao frontend.
+    """
+
+    tipo = (tipo or "").strip().lower()
+    termo = (termo or "").strip()
+
+    if tipo not in ("isbn", "titulo"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Tipo de busca inválido. Utilize 'isbn' ou 'titulo'."
         )
 
-    if not termo_limpo:
+    if not termo:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Informe um termo válido para buscar na Amazon."
+            detail="O termo de busca não pode ser vazio."
         )
 
-    scraper = ScraperClient()
+    scraper_amazon = ScraperClient()
 
-    try:
-        if tipo_limpo == "isbn":
-            resultados = await asyncio.to_thread(
-                scraper.executar_scraping,
-                termo_limpo
+    if tipo == "isbn":
+        resultados = await asyncio.to_thread(
+            scraper_amazon.executar_scraping,
+            termo
+        )
+
+    else:
+        scraper_mercadolivre = ScraperClient(
+            service_name="scraper-mercadolivre"
+        )
+
+        resultados_por_loja = await asyncio.gather(
+            asyncio.to_thread(
+                scraper_amazon.executar_busca_por_titulo,
+                termo
+            ),
+            asyncio.to_thread(
+                scraper_mercadolivre.executar_busca_por_titulo,
+                termo
+            ),
+            return_exceptions=True
+        )
+
+        resultados = []
+
+        for loja, resultado in zip(
+            ("Amazon", "Mercado Livre"),
+            resultados_por_loja
+        ):
+            if isinstance(resultado, Exception):
+                logger.warning(
+                    "Falha na busca por título na %s: %s",
+                    loja,
+                    resultado
+                )
+                continue
+
+            if not isinstance(resultado, list):
+                logger.warning(
+                    "A busca na %s retornou um formato inesperado.",
+                    loja
+                )
+                continue
+
+            resultados.extend(resultado)
+
+        if all(
+            isinstance(resultado, Exception)
+            or not isinstance(resultado, list)
+            for resultado in resultados_por_loja
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Não foi possível consultar nenhuma loja."
             )
-        else:
-            resultados = await asyncio.to_thread(
-                scraper.executar_busca_por_titulo,
-                termo_limpo
-            )
-    except FalhaValor as erro:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=erro.mensagem,
-        )
-    except (FalhaParada, FalhaTemporizacao) as erro:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=erro.mensagem,
-        )
-    except ErroFolheia as erro:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=erro.mensagem,
-        )
 
-    ofertas_encontradas = [
-        OfertaLivro(
-            loja=oferta.get("loja") or "Amazon",
-            preco=oferta.get("preco") or 0.0,
-            link=oferta.get("link") or "",
-            titulo=oferta.get("titulo"),
-            autor=oferta.get("autor"),
-            disponibilidade=oferta.get("disponibilidade"),
-            isbn_13=oferta.get("isbn_13"),
-            editora=oferta.get("editora"),
-            data_publicacao=oferta.get("data_publicacao"),
-            formato=oferta.get("formato"),
-            num_paginas=oferta.get("num_paginas"),
-            images_url=oferta.get("images_url"),
-        )
-        for oferta in (resultados or [])
-    ]
+    ofertas_encontradas = _preparar_ofertas(resultados)
 
     return RespostaBusca(
-        titulo=termo_limpo if tipo_limpo == "titulo" else None,
-        isbn=termo_limpo if tipo_limpo == "isbn" else "Não informado",
+        titulo=termo if tipo == "titulo" else None,
+        isbn=termo if tipo == "isbn" else "Não informado",
         ofertas=ofertas_encontradas
     )

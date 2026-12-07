@@ -5,7 +5,9 @@ load_dotenv()
 
 client = ScraperClient()
 
-ofertas = client.executar_scraping("9788594540188")
+ofertas = client.executar_busca_por_titulo(
+    "Alice Através do Espelho"
+)
 
 print(f"Ofertas encontradas: {len(ofertas)}")
 
