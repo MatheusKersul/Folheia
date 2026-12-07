@@ -17,7 +17,6 @@ from schemas.admin import (
 )
 from services import admin_service
 from services.queue_service import QueueService
-from routers.admin_db import router as admin_db_router
 import redis
 
 router = APIRouter(
@@ -25,7 +24,6 @@ router = APIRouter(
     tags=["Administração e Telemetria"],
     dependencies=[Depends(get_current_admin)],
 )
-router.include_router(admin_db_router)
 queue_service = QueueService()
 
 

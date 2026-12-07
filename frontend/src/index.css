@@ -64,7 +64,7 @@
 
   /* Layout */
   --largura-max: 1180px;
-  --altura-header: 76px;
+  --altura-header: 62px;
 
   font-family: var(--fonte-texto);
   color: var(--texto);
