@@ -7,6 +7,7 @@ import Header from './Header';
 const TITULOS = {
   '/': 'Folheia — Encontre seu próximo livro',
   '/biblioteca': 'Minha biblioteca — Folheia',
+  '/perfil': 'Meu perfil — Folheia',
   '/login': 'Entrar — Folheia',
   '/cadastro': 'Criar conta — Folheia',
   '/404': 'Página não encontrada — Folheia',

@@ -1,13 +1,30 @@
 import time
 import json
 from typing import Dict, Any, List
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy.orm import Session
+
+from core.audit import registrar_auditoria
+from core.config import ENABLE_CHAOS_ENDPOINTS
+from core.database import get_db
+from core.deps import get_current_admin
 from core.redis_client import redis_client
+from models.user import User
+from schemas.admin import (
+    DenunciaResolveRequest,
+    FonteCreateRequest,
+    FonteUpdateRequest,
+)
+from services import admin_service
 from services.queue_service import QueueService
 from routers.admin_db import router as admin_db_router
 import redis
 
-router = APIRouter(prefix="/admin", tags=["Administração e Telemetria"])
+router = APIRouter(
+    prefix="/admin",
+    tags=["Administração e Telemetria"],
+    dependencies=[Depends(get_current_admin)],
+)
 router.include_router(admin_db_router)
 queue_service = QueueService()
 
@@ -201,22 +218,51 @@ def obter_telemetria_redis() -> Dict[str, Any]:
 
 
 @router.post("/limpar-fila")
-def limpar_fila_tarefas():
+def limpar_fila_tarefas(
+    request: Request,
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
     """Remove todas as tarefas pendentes da fila do Redis."""
     total = redis_client.delete("queue:scrape", "fila:itens")
+    registrar_auditoria(
+        db,
+        "admin.fila.limpada",
+        usuario_id=admin.id,
+        request=request,
+        detalhes={"chaves_removidas": total},
+    )
+    db.commit()
     return {"status": "sucesso", "mensagem": "Fila e itens em espera foram zerados.", "chaves_removidas": total}
 
 
 @router.delete("/chaves/{chave:path}")
-def excluir_chave(chave: str):
+def excluir_chave(
+    chave: str,
+    request: Request,
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
     """Permite ao administrador excluir manualmente uma chave de teste ou cache."""
     removido = bool(redis_client.delete(chave))
     if not removido:
         raise HTTPException(status_code=404, detail="Chave não encontrada no Redis.")
+    registrar_auditoria(
+        db,
+        "admin.chave.excluida",
+        usuario_id=admin.id,
+        request=request,
+        detalhes={"chave": chave},
+    )
+    db.commit()
     return {"status": "sucesso", "mensagem": f"Chave '{chave}' excluída com sucesso."}
 
 @router.post("/chaos/derrubar-master", summary="Simula a queda da instância primária do Redis")
-def derrubar_master():
+def derrubar_master(
+    request: Request,
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
     """
     [CHAOS TESTING]
     Envia um comando 'SHUTDOWN NOSAVE' para o Redis Master atual.
@@ -225,9 +271,24 @@ def derrubar_master():
     2. Votar e eleger uma das duas réplicas como novo Master.
     3. Reconfigurar a outra réplica e a aplicação automaticamente.
     """
+    if not ENABLE_CHAOS_ENDPOINTS:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Endpoint de caos desabilitado neste ambiente.",
+        )
+
     try:
         info = redis_client.info("server")
         porta = info.get("tcp_port", 6379)
+
+        registrar_auditoria(
+            db,
+            "admin.chaos.derrubar_master",
+            usuario_id=admin.id,
+            request=request,
+            detalhes={"porta": porta},
+        )
+        db.commit()
 
         try:
             redis_client.execute_command("SHUTDOWN", "NOSAVE")
@@ -240,5 +301,127 @@ def derrubar_master():
             "mensagem": f"Comando SHUTDOWN enviado para o Master (porta {porta}). O nó foi derrubado!",
             "orientacao": "Acompanhe os logs dos Sentinels para ver a eleição: docker compose logs -f sentinel-1"
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Erro ao derrubar o Master: {str(e)}")
+
+
+# --------------------- Fontes de livrarias (catálogo) ---------------------
+@router.get("/fontes")
+def listar_fontes(
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Lista as fontes externas de preços cadastradas."""
+    return {"fontes": admin_service.listar_fontes(db)}
+
+
+@router.post("/fontes", status_code=status.HTTP_201_CREATED)
+def criar_fonte(
+    payload: FonteCreateRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Cadastra uma nova fonte de livraria."""
+    fonte = admin_service.criar_fonte(db, payload)
+    registrar_auditoria(
+        db,
+        "admin.fonte.criada",
+        usuario_id=admin.id,
+        entidade="book_source",
+        entidade_id=fonte["id"],
+        request=request,
+    )
+    db.commit()
+    return fonte
+
+
+@router.put("/fontes/{fonte_id}")
+def atualizar_fonte(
+    fonte_id: int,
+    payload: FonteUpdateRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Atualiza nome, URL, prioridade ou estado de uma fonte."""
+    fonte = admin_service.atualizar_fonte(db, fonte_id, payload)
+    registrar_auditoria(
+        db,
+        "admin.fonte.atualizada",
+        usuario_id=admin.id,
+        entidade="book_source",
+        entidade_id=fonte_id,
+        request=request,
+    )
+    db.commit()
+    return fonte
+
+
+@router.delete("/fontes/{fonte_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remover_fonte(
+    fonte_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Remove uma fonte de livraria."""
+    admin_service.remover_fonte(db, fonte_id)
+    registrar_auditoria(
+        db,
+        "admin.fonte.removida",
+        usuario_id=admin.id,
+        entidade="book_source",
+        entidade_id=fonte_id,
+        request=request,
+    )
+    db.commit()
+
+
+# ---------------------------- Moderação --------------------------------
+@router.get("/denuncias")
+def listar_denuncias(
+    status_filtro: str | None = Query(default=None, alias="status"),
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Lista denúncias de catálogo para análise."""
+    return {"denuncias": admin_service.listar_denuncias(db, status_filtro)}
+
+
+@router.patch("/denuncias/{denuncia_id}")
+def resolver_denuncia(
+    denuncia_id: int,
+    payload: DenunciaResolveRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Registra a decisão do moderador sobre uma denúncia."""
+    denuncia = admin_service.resolver_denuncia(
+        db, denuncia_id, payload.status, payload.decisao, admin.id
+    )
+    registrar_auditoria(
+        db,
+        "admin.denuncia.resolvida",
+        usuario_id=admin.id,
+        entidade="moderation_report",
+        entidade_id=denuncia_id,
+        request=request,
+        detalhes={"status": payload.status},
+    )
+    db.commit()
+    return denuncia
+
+
+@router.get("/auditoria")
+def listar_auditoria(
+    limite: int = Query(100, ge=1, le=500),
+    acao: str | None = None,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """Consulta a trilha de auditoria das operações sensíveis."""
+    return {"registros": admin_service.listar_auditoria(db, limite, acao)}

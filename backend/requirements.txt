@@ -14,3 +14,5 @@ requests>=2.31.0
 psycopg2-binary>=2.9.9
 beautifulsoup4
 boto3
+httpx2==2.18.0
+

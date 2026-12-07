@@ -14,8 +14,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+import database.replica_fallback as replica_fallback
 from core.config import JWT_ALGORITHM, JWT_SECRET_KEY
-from core.database import Base, get_db
+from core.database import Base, get_db, get_db_read
 from models.book import Edition
 from server import app
 
@@ -41,6 +42,12 @@ class TestBibliotecaAPI(unittest.TestCase):
                 db.close()
 
         app.dependency_overrides[get_db] = override_get_db
+        app.dependency_overrides[get_db_read] = override_get_db
+        # db_safe_session usa os factories diretamente; aponta para o SQLite de teste.
+        cls._session_local_original = replica_fallback.SessionLocal
+        cls._session_replica_original = replica_fallback.SessionReplica
+        replica_fallback.SessionLocal = cls.TestSessionLocal
+        replica_fallback.SessionReplica = cls.TestSessionLocal
         cls.client = TestClient(app)
 
         # Duas obras oficiais no catálogo
@@ -88,6 +95,8 @@ class TestBibliotecaAPI(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        replica_fallback.SessionLocal = cls._session_local_original
+        replica_fallback.SessionReplica = cls._session_replica_original
         app.dependency_overrides.clear()
 
     # ------------------------------ helpers ------------------------------

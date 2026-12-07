@@ -40,8 +40,55 @@ JWT_SECRET_KEY = (
     os.getenv("AUTH_SECRET")
     or os.getenv("JWT_SECRET_KEY", "troque-esta-chave-por-uma-segura-em-producao")
 )
+JWT_SECRET_KEY = JWT_SECRET_KEY or "troque-esta-chave-por-uma-segura-em-producao"
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRACAO_MINUTOS = int(os.getenv("JWT_EXPIRACAO_MINUTOS", "60"))
+
+# Ambiente e política de segurança da aplicação
+APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
+IS_PRODUCTION = APP_ENV in ("production", "prod")
+DEBUG = os.getenv("DEBUG", "false").strip().lower() in ("true", "1", "yes")
+
+# Origens permitidas no CORS (separadas por vírgula). Em produção o padrão é vazio.
+CORS_ORIGINS = [
+    origem.strip()
+    for origem in os.getenv(
+        "CORS_ORIGINS",
+        "" if IS_PRODUCTION else "http://localhost:3000,http://127.0.0.1:3000",
+    ).split(",")
+    if origem.strip()
+]
+
+# MFA (TOTP), verificação de e-mail e retenção de dados
+MFA_ISSUER = os.getenv("MFA_ISSUER", "Folheia")
+MFA_TOTP_INTERVALO = int(os.getenv("MFA_TOTP_INTERVALO", "30"))
+MFA_TOTP_DIGITOS = int(os.getenv("MFA_TOTP_DIGITOS", "6"))
+MFA_TOTP_JANELA = int(os.getenv("MFA_TOTP_JANELA", "1"))
+MFA_TOKEN_MINUTOS = int(os.getenv("MFA_TOKEN_MINUTOS", "5"))
+EMAIL_VERIFY_TOKEN_MINUTOS = int(os.getenv("EMAIL_VERIFY_TOKEN_MINUTOS", "1440"))
+REQUIRE_EMAIL_VERIFICATION = os.getenv(
+    "REQUIRE_EMAIL_VERIFICATION", "false"
+).strip().lower() in ("true", "1", "yes")
+SENHA_MINIMA_CARACTERES = int(os.getenv("SENHA_MINIMA_CARACTERES", "8"))
+RETENCAO_CONTA_EXCLUIDA_DIAS = int(os.getenv("RETENCAO_CONTA_EXCLUIDA_DIAS", "30"))
+RETENCAO_AUDITORIA_DIAS = int(os.getenv("RETENCAO_AUDITORIA_DIAS", "365"))
+
+# Rate limiting da aplicação (defesa em profundidade; o AWS WAF cobre a borda)
+RATE_LIMIT_ENABLED = os.getenv("RATE_LIMIT_ENABLED", "true").strip().lower() in (
+    "true",
+    "1",
+    "yes",
+)
+RATE_LIMIT_JANELA_SEGUNDOS = int(os.getenv("RATE_LIMIT_JANELA_SEGUNDOS", "60"))
+RATE_LIMIT_AUTH = int(os.getenv("RATE_LIMIT_AUTH", "30"))
+RATE_LIMIT_REGISTER = int(os.getenv("RATE_LIMIT_REGISTER", "5"))
+RATE_LIMIT_SCRAPER = int(os.getenv("RATE_LIMIT_SCRAPER", "20"))
+RATE_LIMIT_PADRAO = int(os.getenv("RATE_LIMIT_PADRAO", "120"))
+
+# Endpoint de caos (derrubar Redis Master) nunca deve ficar aberto em produção.
+ENABLE_CHAOS_ENDPOINTS = os.getenv(
+    "ENABLE_CHAOS_ENDPOINTS", "false"
+).strip().lower() in ("true", "1", "yes")
 
 # Configurações do Redis e Sentinel
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")

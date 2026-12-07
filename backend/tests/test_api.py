@@ -12,7 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import sessionmaker
 
-from core.database import Base, get_db
+from core.database import Base, get_db, get_db_read
 from models.user import User
 from models.book import Edition
 from server import app
@@ -39,6 +39,7 @@ class TestFolheiaAPI(unittest.TestCase):
                 db.close()
 
         app.dependency_overrides[get_db] = override_get_db
+        app.dependency_overrides[get_db_read] = override_get_db
         cls.client = TestClient(app)
 
         # Popula um livro de exemplo para testes de busca

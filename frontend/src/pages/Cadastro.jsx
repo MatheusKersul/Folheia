@@ -46,6 +46,7 @@ function Cadastro() {
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [confirmacao, setConfirmacao] = useState('');
+  const [consentimentoAlertas, setConsentimentoAlertas] = useState(false);
   const [erro, setErro] = useState('');
   const [carregando, setCarregando] = useState(false);
 
@@ -65,8 +66,8 @@ function Cadastro() {
       return;
     }
 
-    if (senha.length < 6) {
-      setErro('A senha deve ter pelo menos 6 caracteres.');
+    if (senha.length < 8 || !/[A-Za-z]/.test(senha) || !/\d/.test(senha)) {
+      setErro('A senha deve ter pelo menos 8 caracteres, com letras e números.');
       return;
     }
 
@@ -78,7 +79,7 @@ function Cadastro() {
     setCarregando(true);
 
     try {
-      await cadastrar(nome.trim(), email.trim(), senha);
+      await cadastrar(nome.trim(), email.trim(), senha, consentimentoAlertas);
       notificar('Conta criada com sucesso. Bem-vindo ao Folheia!', 'success');
       navigate(destino, { replace: true });
     } catch (falha) {
@@ -150,7 +151,7 @@ function Cadastro() {
             setErro('');
           }}
           autoComplete="new-password"
-          placeholder="Mínimo de 6 caracteres"
+          placeholder="Mínimo de 8 caracteres, com letras e números"
         />
 
         {senha && (
@@ -185,6 +186,30 @@ function Cadastro() {
               : undefined
           }
         />
+
+        <label
+          style={{
+            display: 'flex',
+            gap: 10,
+            alignItems: 'flex-start',
+            fontSize: 13,
+            color: '#475569',
+            marginBottom: 8,
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={consentimentoAlertas}
+            onChange={(evento) => setConsentimentoAlertas(evento.target.checked)}
+            style={{ marginTop: 3 }}
+          />
+          <span>
+            Quero receber alertas de queda de preço por e-mail
+            <small style={{ display: 'block', color: '#94a3b8' }}>
+              Opcional. Você pode revogar esta permissão no seu perfil.
+            </small>
+          </span>
+        </label>
 
         <button
           type="submit"

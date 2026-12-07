@@ -2,7 +2,12 @@ from contextlib import contextmanager
 from typing import Generator, Optional
 from sqlalchemy.orm import Session
 from core.database import SessionLocal, SessionReplica, get_db, get_db_read
-from core.redis_client import redis_client
+from core.redis_client import (
+    redis_client,
+    redis_disponivel,
+    registrar_falha_redis,
+    registrar_sucesso_redis,
+)
 
 # Tempo padrão de lag de replicação (5 segundos de consistência Read-Your-Writes)
 TTL_REPLICA_PADRAO = 5
@@ -16,7 +21,15 @@ def marcar_escrita_recente(usuario_id: int, ttl: int = TTL_REPLICA_PADRAO) -> No
     """
     if usuario_id:
         chave = f"ryw:user:{usuario_id}"
-        redis_client.set(chave, "1", ex=ttl)
+        try:
+            if not redis_disponivel():
+                return
+            redis_client.set(chave, "1", ex=ttl)
+            registrar_sucesso_redis()
+        except Exception:
+            # Sem Redis, a leitura continua na réplica; o RYW é otimização.
+            registrar_falha_redis()
+            return
 
 
 def tem_escrita_recente(usuario_id: int) -> bool:
@@ -26,7 +39,16 @@ def tem_escrita_recente(usuario_id: int) -> bool:
     if not usuario_id:
         return False
     chave = f"ryw:user:{usuario_id}"
-    return bool(redis_client.exists(chave))
+    try:
+        if not redis_disponivel():
+            return False
+        existe = bool(redis_client.exists(chave))
+        registrar_sucesso_redis()
+        return existe
+    except Exception:
+        # Indisponibilidade do Redis não pode derrubar a leitura do usuário.
+        registrar_falha_redis()
+        return False
 
 
 def get_session_factory(usuario_id: Optional[int] = None):

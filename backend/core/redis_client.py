@@ -1,4 +1,6 @@
 import logging
+import time
+
 import redis
 from redis.sentinel import Sentinel
 from core.config import (
@@ -45,6 +47,27 @@ if REDIS_USE_SENTINEL:
 else:
     # Modo direto (standalone / desenvolvimento)
     redis_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
+
+
+# Circuit breaker simples: evita pagar timeout de conexão a cada requisição
+# quando o Redis está momentaneamente indisponível.
+_CIRCUITO_ABERTO_ATE = 0.0
+_CIRCUITO_JANELA_SEGUNDOS = 15.0
+
+
+def redis_disponivel() -> bool:
+    """Indica se vale a pena tentar falar com o Redis agora."""
+    return time.monotonic() >= _CIRCUITO_ABERTO_ATE
+
+
+def registrar_falha_redis() -> None:
+    global _CIRCUITO_ABERTO_ATE
+    _CIRCUITO_ABERTO_ATE = time.monotonic() + _CIRCUITO_JANELA_SEGUNDOS
+
+
+def registrar_sucesso_redis() -> None:
+    global _CIRCUITO_ABERTO_ATE
+    _CIRCUITO_ABERTO_ATE = 0.0
 
 
 def get_redis():

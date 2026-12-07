@@ -8,6 +8,7 @@ import {
   Menu,
   Search,
   UserPlus,
+  UserRound,
   X,
 } from 'lucide-react';
 import { NavLink, useNavigate } from 'react-router-dom';
@@ -114,15 +115,17 @@ function Header() {
         </nav>
 
         <div className="site-actions">
-          <NavLink
-            to="/admin"
-            className="icon-button"
-            title="Painel do administrador"
-            aria-label="Painel do administrador"
-            onClick={fecharMenus}
-          >
-            <LayoutDashboard />
-          </NavLink>
+          {usuario?.permissoes === 'admin' && (
+            <NavLink
+              to="/admin"
+              className="icon-button"
+              title="Painel do administrador"
+              aria-label="Painel do administrador"
+              onClick={fecharMenus}
+            >
+              <LayoutDashboard />
+            </NavLink>
+          )}
 
           {usuario ? (
             <div className="user-menu" ref={menuUsuarioRef}>
@@ -158,14 +161,26 @@ function Header() {
                   </NavLink>
 
                   <NavLink
-                    to="/admin"
+                    to="/perfil"
                     className="user-menu__item"
                     role="menuitem"
                     onClick={fecharMenus}
                   >
-                    <LayoutDashboard />
-                    Painel do administrador
+                    <UserRound />
+                    Meu perfil e privacidade
                   </NavLink>
+
+                  {usuario.permissoes === 'admin' && (
+                    <NavLink
+                      to="/admin"
+                      className="user-menu__item"
+                      role="menuitem"
+                      onClick={fecharMenus}
+                    >
+                      <LayoutDashboard />
+                      Painel do administrador
+                    </NavLink>
+                  )}
 
                   <button
                     type="button"
@@ -228,14 +243,27 @@ function Header() {
             Minha biblioteca
           </NavLink>
 
-          <NavLink
-            to="/admin"
-            className={classeNavLink}
-            onClick={fecharMenus}
-          >
-            <LayoutDashboard />
-            Painel do administrador
-          </NavLink>
+          {usuario && (
+            <NavLink
+              to="/perfil"
+              className={classeNavLink}
+              onClick={fecharMenus}
+            >
+              <UserRound />
+              Meu perfil e privacidade
+            </NavLink>
+          )}
+
+          {usuario?.permissoes === 'admin' && (
+            <NavLink
+              to="/admin"
+              className={classeNavLink}
+              onClick={fecharMenus}
+            >
+              <LayoutDashboard />
+              Painel do administrador
+            </NavLink>
+          )}
 
           <div className="mobile-nav__divider" />
 

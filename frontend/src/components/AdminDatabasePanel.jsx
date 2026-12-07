@@ -19,6 +19,7 @@ import {
   Play,
 } from 'lucide-react';
 import { api } from '../api';
+import { useAuth } from '../auth/useAuth';
 
 const TIPOS_SQL_COMUNS = [
   'VARCHAR(255)',
@@ -59,6 +60,7 @@ function formatarCelula(valor) {
 
 export default function AdminDatabasePanel() {
   const baseUrl = api.baseUrl;
+  const { token } = useAuth();
 
   // Lista de tabelas e info geral do banco
   const [infoBanco, setInfoBanco] = useState(null);
@@ -117,9 +119,15 @@ export default function AdminDatabasePanel() {
   };
 
   const fetchJson = async (path, options = {}) => {
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {}),
+    };
     const res = await fetch(`${baseUrl}${path}`, {
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       ...options,
+      headers,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {

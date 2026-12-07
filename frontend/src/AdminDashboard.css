@@ -466,7 +466,6 @@
   font-size: 13px;
 }
 
-
 /* ========================================
    ABAS PRINCIPAIS DO PAINEL ADMIN
    ======================================== */
@@ -1042,4 +1041,62 @@
   margin-top: 18px;
   padding-top: 14px;
   border-top: 1px solid #e2e8f0;
+}
+
+/* Formulários administrativos (fontes e moderação) */
+.admin-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.admin-form__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  align-items: end;
+}
+
+.admin-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.admin-form input,
+.admin-form select,
+.admin-form textarea {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font: inherit;
+  color: #14213d;
+  background: #fff;
+}
+
+.admin-form__check {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 8px !important;
+  padding-bottom: 9px;
+}
+
+.admin-form__check input {
+  width: auto;
+}
+
+.admin-row-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.admin-row-actions .btn {
+  padding: 6px 12px;
+  font-size: 12px;
 }
