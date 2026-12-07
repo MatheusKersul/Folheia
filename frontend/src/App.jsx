@@ -21,6 +21,7 @@ import Home from './pages/Home';
 import Login from './pages/Login';
 import NotFound from './pages/NotFound';
 import Perfil from './pages/Perfil';
+import ScraperAmazon from './pages/ScraperAmazon';
 import Teste_reader from './pages/Teste_reader';
 import { ToastProvider } from './ui/ToastProvider';
 
@@ -79,6 +80,14 @@ function App() {
                 element={
                   <ProtectedRoute>
                     <Perfil />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="scraper"
+                element={
+                  <ProtectedRoute>
+                    <ScraperAmazon />
                   </ProtectedRoute>
                 }
               />

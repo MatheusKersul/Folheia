@@ -5,6 +5,7 @@ from fastapi import HTTPException, status
 import redis
 from sqlalchemy.orm import Session
 from core.config import TTL_LIVRO, TTL_NAO_ENCONTRADO
+from core.errors import ErroFolheia, FalhaParada, FalhaTemporizacao, FalhaValor
 from core.redis_client import (
     redis_client,
     redis_disponivel,
@@ -141,39 +142,72 @@ async def buscar_precos_ofertas(
     termo: str
 ) -> RespostaBusca:
     """
-    Busca ofertas na Amazon por ISBN ou título.
+    Busca ofertas na Amazon por ISBN ou título preservando os metadados extraídos.
     """
+    tipo_limpo = (tipo or "").strip().lower()
+    termo_limpo = (termo or "").strip()
 
-    if tipo not in ("isbn", "titulo"):
+    if tipo_limpo not in ("isbn", "titulo"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Tipo de busca inválido. Utilize 'isbn' ou 'titulo'."
         )
 
+    if not termo_limpo:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Informe um termo válido para buscar na Amazon."
+        )
+
     scraper = ScraperClient()
 
-    if tipo == "isbn":
-        resultados = await asyncio.to_thread(
-            scraper.executar_scraping,
-            termo
+    try:
+        if tipo_limpo == "isbn":
+            resultados = await asyncio.to_thread(
+                scraper.executar_scraping,
+                termo_limpo
+            )
+        else:
+            resultados = await asyncio.to_thread(
+                scraper.executar_busca_por_titulo,
+                termo_limpo
+            )
+    except FalhaValor as erro:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=erro.mensagem,
         )
-    else:
-        resultados = await asyncio.to_thread(
-            scraper.executar_busca_por_titulo,
-            termo
+    except (FalhaParada, FalhaTemporizacao) as erro:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=erro.mensagem,
+        )
+    except ErroFolheia as erro:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=erro.mensagem,
         )
 
     ofertas_encontradas = [
         OfertaLivro(
-            loja=oferta["loja"],
-            preco=oferta["preco"],
-            link=oferta["link"]
+            loja=oferta.get("loja") or "Amazon",
+            preco=oferta.get("preco") or 0.0,
+            link=oferta.get("link") or "",
+            titulo=oferta.get("titulo"),
+            autor=oferta.get("autor"),
+            disponibilidade=oferta.get("disponibilidade"),
+            isbn_13=oferta.get("isbn_13"),
+            editora=oferta.get("editora"),
+            data_publicacao=oferta.get("data_publicacao"),
+            formato=oferta.get("formato"),
+            num_paginas=oferta.get("num_paginas"),
+            images_url=oferta.get("images_url"),
         )
-        for oferta in resultados
+        for oferta in (resultados or [])
     ]
 
     return RespostaBusca(
-        titulo=termo if tipo == "titulo" else None,
-        isbn=termo if tipo == "isbn" else "Não informado",
+        titulo=termo_limpo if tipo_limpo == "titulo" else None,
+        isbn=termo_limpo if tipo_limpo == "isbn" else "Não informado",
         ofertas=ofertas_encontradas
     )

@@ -8,7 +8,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = 'GET', body, token, responseType } = {}) {
+async function request(path, { method = 'GET', body, token, responseType, retries } = {}) {
   const headers = { Accept: 'application/json' };
 
   if (body !== undefined) {
@@ -22,7 +22,7 @@ async function request(path, { method = 'GET', body, token, responseType } = {})
   let response;
   const STATUS_TRANSITORIOS = new Set([502, 503, 504]);
   const esperar = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const maxTentativas = method === 'GET' ? 3 : 1;
+  const maxTentativas = retries ?? (method === 'GET' ? 3 : 1);
   for (let tentativa = 1; tentativa <= maxTentativas; tentativa++) {
       try {
         response = await fetch(`${API_BASE_URL}${path}`, {
@@ -127,10 +127,13 @@ export const api = {
       `/buscar-livros?tipo=${encodeURIComponent(tipo)}&termo=${encodeURIComponent(termo)}`,
     ),
 
-  buscarPrecos: (termo, isbn = 'Não informado') =>
-    request(
-      `/buscar-precos/${encodeURIComponent(termo)}?isbn=${encodeURIComponent(isbn)}`,
-    ),
+  buscarPrecos: (token, { tipo = 'titulo', termo } = {}) => {
+    const params = new URLSearchParams({ tipo, termo });
+    return request(`/buscar-precos?${params.toString()}`, {
+      token,
+      retries: 1,
+    });
+  },
 
   listarBiblioteca: (token, { page = 1, limit = 20, q = '' } = {}) => {
     const params = new URLSearchParams({

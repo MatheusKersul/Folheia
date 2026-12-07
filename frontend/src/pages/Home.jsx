@@ -226,15 +226,22 @@ function Home() {
   };
 
   const compararOfertas = async () => {
+    if (!autenticado) {
+      notificar('Entre na sua conta para consultar ofertas ao vivo na Amazon.', 'info');
+      navigate('/login', { state: { from: '/' } });
+      return;
+    }
+
     setCarregandoOfertas(true);
     setErroOfertas('');
     setOfertas(null);
 
     try {
-      const resposta = await api.buscarPrecos(
-        dadosLivro.titulo,
-        dadosLivro.isbn,
-      );
+      const temIsbn = Boolean(dadosLivro.isbn && dadosLivro.isbn !== 'Não informado');
+      const resposta = await api.buscarPrecos(token, {
+        tipo: temIsbn ? 'isbn' : 'titulo',
+        termo: temIsbn ? dadosLivro.isbn : dadosLivro.titulo,
+      });
 
       const lista = [...(resposta?.ofertas || [])].sort(
         (a, b) => Number(a.preco) - Number(b.preco),
@@ -242,6 +249,11 @@ function Home() {
 
       setOfertas(lista);
     } catch (falha) {
+      if (falha.status === 401) {
+        logout();
+        navigate('/login', { state: { from: '/' } });
+        return;
+      }
       setErroOfertas(falha.message);
     } finally {
       setCarregandoOfertas(false);

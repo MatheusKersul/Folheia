@@ -7,6 +7,7 @@ import {
   LogOut,
   Menu,
   Search,
+  ShoppingBag,
   UserPlus,
   UserRound,
   X,
@@ -111,6 +112,16 @@ function Header() {
             <Search />
             Buscar
           </NavLink>
+          {usuario && (
+            <NavLink
+              to="/scraper"
+              className={classeNavLink}
+              onClick={fecharMenus}
+            >
+              <ShoppingBag />
+              Amazon
+            </NavLink>
+          )}
           {linkBiblioteca}
         </nav>
 
@@ -242,6 +253,17 @@ function Header() {
             <Library />
             Minha biblioteca
           </NavLink>
+
+          {usuario && (
+            <NavLink
+              to="/scraper"
+              className={classeNavLink}
+              onClick={fecharMenus}
+            >
+              <ShoppingBag />
+              Scraper Amazon
+            </NavLink>
+          )}
 
           {usuario && (
             <NavLink
