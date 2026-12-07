@@ -24,12 +24,9 @@ async def rota_buscar_livros(
     return await buscar_livro_com_cache(db=db, tipo=tipo, termo=termo)
 
 
-@router.get("/buscar-precos/{termo_busca}", response_model=RespostaBusca)
+@router.get("/buscar-precos", response_model=RespostaBusca)
 async def rota_buscar_precos(
-    termo_busca: str,
-    isbn: str = "Não informado"
+    tipo: str,
+    termo: str
 ):
-    """
-    Retorna as ofertas e preços encontrados para determinado título/ISBN.
-    """
-    return await buscar_precos_ofertas(termo_busca=termo_busca, isbn=isbn)
+    return await buscar_precos_ofertas(tipo=tipo, termo=termo)

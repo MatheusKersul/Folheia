@@ -7,6 +7,9 @@ from pydantic import BaseModel
 import uvicorn
 
 from scrappers.scraper_amazon import executar_scraping_amazon
+from scrappers.scraper_amazon_titulo import (
+    executar_scraping_amazon_por_titulo,
+)
 from services.service_discovery import ServiceDiscovery
 
 
@@ -15,14 +18,16 @@ load_dotenv()
 
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s"
+    format="%(asctime)s [%(levelname)s] %(message)s",
 )
+
+logger = logging.getLogger("folheia.scraper.amazon")
 
 
 app = FastAPI(
     title="Folheia - Scraper Amazon",
-    description="Serviço de scraping da Amazon",
-    version="1.0.0",
+    description="Serviço de scraping da Amazon por ISBN ou título",
+    version="2.0.0",
 )
 
 
@@ -33,40 +38,72 @@ discovery = ServiceDiscovery()
 
 
 class ScrapeRequest(BaseModel):
-    isbn: str
+    isbn: str | None = None
+    titulo: str | None = None
 
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        "service": "scraper-amazon",
+    }
 
 
 @app.post("/scrape")
 def scrape(request: ScrapeRequest):
-    logging.info(
-        "Recebida solicitação de scraping para ISBN: %s",
-        request.isbn
-    )
+
+    if request.isbn and request.titulo:
+        raise HTTPException(
+            status_code=422,
+            detail="Informe ISBN ou título, não ambos.",
+        )
+
+    if not request.isbn and not request.titulo:
+        raise HTTPException(
+            status_code=422,
+            detail="É necessário informar ISBN ou título.",
+        )
 
     try:
-        dados = executar_scraping_amazon(request.isbn)
+        # Fluxo antigo: busca por ISBN para enriquecimento do catálogo.
+        if request.isbn:
+            logger.info(
+                "Recebida solicitação Amazon por ISBN: %s",
+                request.isbn,
+            )
+
+            ofertas = executar_scraping_amazon(request.isbn)
+
+            return {
+                "isbn": request.isbn,
+                "ofertas": ofertas or [],
+            }
+
+        # Fluxo novo: busca por título para comparação de preços.
+        logger.info(
+            "Recebida solicitação Amazon por título: %s",
+            request.titulo,
+        )
+
+        ofertas = executar_scraping_amazon_por_titulo(
+            request.titulo
+        )
 
         return {
-            "isbn": request.isbn,
-            "ofertas": dados
+            "titulo": request.titulo,
+            "ofertas": ofertas,
         }
 
     except Exception as error:
-        logging.error(
-            "Erro ao executar scraping para ISBN %s: %s",
-            request.isbn,
+        logger.exception(
+            "Erro no scraping Amazon: %s",
             error,
-            exc_info=True
         )
 
         raise HTTPException(
             status_code=500,
-            detail="Erro ao executar scraping."
+            detail="Erro ao executar scraping da Amazon.",
         )
 
 
@@ -78,32 +115,32 @@ if __name__ == "__main__":
 
     instance_id = discovery.register_instance(
         service_id=SERVICE_ID,
-        port=PORT
+        port=PORT,
     )
 
-    logging.info(
+    logger.info(
         "Scraper Amazon iniciado na porta %s",
-        PORT
+        PORT,
     )
 
-    logging.info(
+    logger.info(
         "Instância registrada no Cloud Map: %s",
-        instance_id
+        instance_id,
     )
 
     try:
         uvicorn.run(
             app,
             host="0.0.0.0",
-            port=PORT
+            port=PORT,
         )
 
     finally:
         discovery.deregister_instance(
             service_id=SERVICE_ID,
-            instance_id=instance_id
+            instance_id=instance_id,
         )
 
-        logging.info(
+        logger.info(
             "Scraper Amazon encerrado e removido do Cloud Map."
         )
