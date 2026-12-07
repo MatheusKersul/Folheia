@@ -81,7 +81,7 @@ RATE_LIMIT_ENABLED = os.getenv("RATE_LIMIT_ENABLED", "true").strip().lower() in 
 )
 RATE_LIMIT_JANELA_SEGUNDOS = int(os.getenv("RATE_LIMIT_JANELA_SEGUNDOS", "60"))
 RATE_LIMIT_AUTH = int(os.getenv("RATE_LIMIT_AUTH", "30"))
-RATE_LIMIT_REGISTER = int(os.getenv("RATE_LIMIT_REGISTER", "5"))
+RATE_LIMIT_REGISTER = int(os.getenv("RATE_LIMIT_REGISTER", "10"))
 RATE_LIMIT_SCRAPER = int(os.getenv("RATE_LIMIT_SCRAPER", "20"))
 RATE_LIMIT_PADRAO = int(os.getenv("RATE_LIMIT_PADRAO", "120"))
 

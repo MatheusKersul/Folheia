@@ -43,10 +43,20 @@ if REDIS_USE_SENTINEL:
         logger.info(f"[Redis Sentinel] Conectado ao cluster com Master '{REDIS_SENTINEL_MASTER_NAME}' via {REDIS_SENTINEL_HOSTS}")
     except Exception as e:
         logger.warning(f"[Redis Sentinel] Falha ao conectar via Sentinel ({e}). Usando fallback direto: {REDIS_URL}")
-        redis_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
+        redis_client = redis.Redis.from_url(
+            REDIS_URL,
+            decode_responses=True,
+            socket_connect_timeout=2.0,
+            socket_timeout=2.0,
+        )
 else:
     # Modo direto (standalone / desenvolvimento)
-    redis_client = redis.Redis.from_url(REDIS_URL, decode_responses=True)
+    redis_client = redis.Redis.from_url(
+        REDIS_URL,
+        decode_responses=True,
+        socket_connect_timeout=2.0,
+        socket_timeout=2.0,
+    )
 
 
 # Circuit breaker simples: evita pagar timeout de conexão a cada requisição
