@@ -176,6 +176,19 @@ def create_postgres_schema():
         CALL postgres_execute(
             'aws_pg',
             $$
+            CREATE EXTENSION IF NOT EXISTS pg_trgm;
+            CREATE EXTENSION IF NOT EXISTS unaccent;
+
+            CREATE OR REPLACE FUNCTION public.f_unaccent(text)
+            RETURNS text
+            LANGUAGE sql
+            IMMUTABLE
+            PARALLEL SAFE
+            STRICT
+            AS $func$
+                SELECT public.unaccent('public.unaccent', $1)
+            $func$;
+
             CREATE TABLE IF NOT EXISTS users (
                 id SERIAL PRIMARY KEY,
                 nome VARCHAR(255) NOT NULL,
@@ -222,6 +235,14 @@ def create_postgres_schema():
 
             CREATE INDEX IF NOT EXISTS ix_editions_criador
                 ON editions (id_usuario_criador);
+
+            CREATE INDEX IF NOT EXISTS ix_editions_titulo_trgm
+                ON editions USING GIN (public.f_unaccent(titulo) gin_trgm_ops)
+                WHERE verificada = TRUE AND titulo IS NOT NULL;
+
+            CREATE INDEX IF NOT EXISTS ix_editions_autor_trgm
+                ON editions USING GIN (public.f_unaccent(autor) gin_trgm_ops)
+                WHERE verificada = TRUE AND autor IS NOT NULL;
 
             CREATE TABLE IF NOT EXISTS library (
                 id SERIAL PRIMARY KEY,

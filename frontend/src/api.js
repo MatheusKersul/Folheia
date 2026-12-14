@@ -8,7 +8,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = 'GET', body, token, responseType, retries } = {}) {
+async function request(path, { method = 'GET', body, token, responseType, retries, signal } = {}) {
   const headers = { Accept: 'application/json' };
 
   if (body !== undefined) {
@@ -29,6 +29,7 @@ async function request(path, { method = 'GET', body, token, responseType, retrie
           method,
           headers,
           body: body === undefined ? undefined : JSON.stringify(body),
+          signal,
         });
 
         if (STATUS_TRANSITORIOS.has(response.status) && tentativa < maxTentativas) {
@@ -37,7 +38,10 @@ async function request(path, { method = 'GET', body, token, responseType, retrie
           continue;
         }
         break;
-      } catch {
+      } catch (erro) {
+        if (erro?.name === 'AbortError' || signal?.aborted) {
+          throw erro;
+        }
         if (tentativa < maxTentativas) {
           const atraso = 500 * 2 ** (tentativa - 1) + Math.random() * 200;
           await esperar(atraso);
@@ -126,6 +130,18 @@ export const api = {
     request(
       `/buscar-livros?tipo=${encodeURIComponent(tipo)}&termo=${encodeURIComponent(termo)}`,
     ),
+
+  sugerirLivros: ({ tipo = 'titulo', termo, limite = 8 } = {}, { signal } = {}) => {
+    const params = new URLSearchParams({
+      tipo,
+      termo,
+      limite: String(limite),
+    });
+    return request(`/sugestoes-livros?${params.toString()}`, {
+      retries: 1,
+      signal,
+    });
+  },
 
   buscarPrecos: (token, { tipo = 'titulo', termo } = {}) => {
     const params = new URLSearchParams({ tipo, termo });

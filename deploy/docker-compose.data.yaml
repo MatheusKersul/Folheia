@@ -1,0 +1,237 @@
+# Stack de coordenação, mensageria e workers para a EC2 de dados (folheia-data)
+# Anuncia o IP privado da EC2 na VPC para que folheia-back-1 e folheia-back-2
+# alcancem o cluster Redis Sentinel com failover automático real entre máquinas.
+#
+# Uso na EC2 folheia-data (a partir da raiz do repositório):
+#   docker compose --env-file deploy/.env -f deploy/docker-compose.data.yaml up -d --build
+
+services:
+  redis-master:
+    image: redis:7-alpine
+    network_mode: host
+    command: >
+      redis-server
+      --bind 0.0.0.0
+      --protected-mode no
+      --port 6379
+      --appendonly yes
+      --maxmemory 128mb
+      --maxmemory-policy volatile-lru
+      --replica-announce-ip ${HOST_PRIVATE_IP:?Defina HOST_PRIVATE_IP em deploy/.env}
+      --replica-announce-port 6379
+    volumes:
+      - redis_master_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "6379", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  redis-replica-1:
+    image: redis:7-alpine
+    network_mode: host
+    depends_on:
+      redis-master:
+        condition: service_healthy
+    command: >
+      redis-server
+      --bind 0.0.0.0
+      --protected-mode no
+      --port 6380
+      --replicaof ${HOST_PRIVATE_IP:?Defina HOST_PRIVATE_IP em deploy/.env} 6379
+      --appendonly yes
+      --maxmemory 128mb
+      --maxmemory-policy volatile-lru
+      --replica-announce-ip ${HOST_PRIVATE_IP}
+      --replica-announce-port 6380
+    volumes:
+      - redis_replica1_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "6380", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  redis-replica-2:
+    image: redis:7-alpine
+    network_mode: host
+    depends_on:
+      redis-master:
+        condition: service_healthy
+    command: >
+      redis-server
+      --bind 0.0.0.0
+      --protected-mode no
+      --port 6381
+      --replicaof ${HOST_PRIVATE_IP:?Defina HOST_PRIVATE_IP em deploy/.env} 6379
+      --appendonly yes
+      --maxmemory 128mb
+      --maxmemory-policy volatile-lru
+      --replica-announce-ip ${HOST_PRIVATE_IP}
+      --replica-announce-port 6381
+    volumes:
+      - redis_replica2_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "6381", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  sentinel-1:
+    image: redis:7-alpine
+    network_mode: host
+    depends_on:
+      redis-master:
+        condition: service_healthy
+      redis-replica-1:
+        condition: service_healthy
+      redis-replica-2:
+        condition: service_healthy
+    command:
+      - sh
+      - -c
+      - |
+        cat <<EOF > /tmp/sentinel.conf
+        bind 0.0.0.0
+        protected-mode no
+        port 26379
+        dir /tmp
+        sentinel announce-ip ${HOST_PRIVATE_IP}
+        sentinel announce-port 26379
+        sentinel monitor mymaster ${HOST_PRIVATE_IP} 6379 2
+        sentinel down-after-milliseconds mymaster 3000
+        sentinel failover-timeout mymaster 60000
+        sentinel parallel-syncs mymaster 1
+        EOF
+        exec redis-sentinel /tmp/sentinel.conf
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "26379", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  sentinel-2:
+    image: redis:7-alpine
+    network_mode: host
+    depends_on:
+      redis-master:
+        condition: service_healthy
+      redis-replica-1:
+        condition: service_healthy
+      redis-replica-2:
+        condition: service_healthy
+    command:
+      - sh
+      - -c
+      - |
+        cat <<EOF > /tmp/sentinel.conf
+        bind 0.0.0.0
+        protected-mode no
+        port 26380
+        dir /tmp
+        sentinel announce-ip ${HOST_PRIVATE_IP}
+        sentinel announce-port 26380
+        sentinel monitor mymaster ${HOST_PRIVATE_IP} 6379 2
+        sentinel down-after-milliseconds mymaster 3000
+        sentinel failover-timeout mymaster 60000
+        sentinel parallel-syncs mymaster 1
+        EOF
+        exec redis-sentinel /tmp/sentinel.conf
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "26380", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  sentinel-3:
+    image: redis:7-alpine
+    network_mode: host
+    depends_on:
+      redis-master:
+        condition: service_healthy
+      redis-replica-1:
+        condition: service_healthy
+      redis-replica-2:
+        condition: service_healthy
+    command:
+      - sh
+      - -c
+      - |
+        cat <<EOF > /tmp/sentinel.conf
+        bind 0.0.0.0
+        protected-mode no
+        port 26381
+        dir /tmp
+        sentinel announce-ip ${HOST_PRIVATE_IP}
+        sentinel announce-port 26381
+        sentinel monitor mymaster ${HOST_PRIVATE_IP} 6379 2
+        sentinel down-after-milliseconds mymaster 3000
+        sentinel failover-timeout mymaster 60000
+        sentinel parallel-syncs mymaster 1
+        EOF
+        exec redis-sentinel /tmp/sentinel.conf
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "26381", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  scraper-worker:
+    image: folheia-worker:latest
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.worker
+    env_file:
+      - ../backend/.env
+    depends_on:
+      sentinel-1:
+        condition: service_healthy
+      sentinel-2:
+        condition: service_healthy
+      sentinel-3:
+        condition: service_healthy
+    environment:
+      - APP_ENV=production
+      - DB_SSLMODE=${DB_SSLMODE:-require}
+      - SCRAPER_CONNECT_TIMEOUT=${SCRAPER_CONNECT_TIMEOUT:-3}
+      - REDIS_URL=redis://${HOST_PRIVATE_IP}:6379/0
+      - REDIS_USE_SENTINEL=true
+      - REDIS_SENTINEL_HOSTS=${HOST_PRIVATE_IP}:26379,${HOST_PRIVATE_IP}:26380,${HOST_PRIVATE_IP}:26381
+      - REDIS_SENTINEL_MASTER_NAME=mymaster
+    deploy:
+      replicas: 2
+    restart: unless-stopped
+
+  catalog-worker:
+    image: folheia-worker:latest
+    depends_on:
+      scraper-worker:
+        condition: service_started
+      sentinel-1:
+        condition: service_healthy
+      sentinel-2:
+        condition: service_healthy
+      sentinel-3:
+        condition: service_healthy
+    command: python catalog_worker.py
+    env_file:
+      - ../backend/.env
+    environment:
+      - APP_ENV=production
+      - DB_SSLMODE=${DB_SSLMODE:-require}
+      - REDIS_URL=redis://${HOST_PRIVATE_IP}:6379/0
+      - REDIS_USE_SENTINEL=true
+      - REDIS_SENTINEL_HOSTS=${HOST_PRIVATE_IP}:26379,${HOST_PRIVATE_IP}:26380,${HOST_PRIVATE_IP}:26381
+      - REDIS_SENTINEL_MASTER_NAME=mymaster
+    restart: unless-stopped
+
+volumes:
+  redis_master_data:
+  redis_replica1_data:
+  redis_replica2_data:

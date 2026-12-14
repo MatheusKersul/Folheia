@@ -1,0 +1,78 @@
+# Stack de produção para as instâncias EC2 de Backend (ex.: folheia-back-1 e folheia-back-2)
+# Uso na EC2 (a partir da raiz do repositório):
+#   docker compose --env-file deploy/.env -f deploy/docker-compose.backend.yaml up -d --build
+
+services:
+  catalog-api:
+    image: folheia-backend:latest
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    env_file:
+      - ../backend/.env
+    environment:
+      - APP_ENV=production
+      - DEBUG=false
+      - NODE_ID=${NODE_ID:-back-1}
+      - DB_SSLMODE=${DB_SSLMODE:-require}
+      - DB_POOL_SIZE=${DB_POOL_SIZE:-5}
+      - DB_MAX_OVERFLOW=${DB_MAX_OVERFLOW:-5}
+      - SCRAPER_CONNECT_TIMEOUT=${SCRAPER_CONNECT_TIMEOUT:-3}
+      - AWS_USE_EC2_METADATA=true
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/live', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+  scraper-amazon:
+    image: folheia-backend:latest
+    depends_on:
+      - catalog-api
+    env_file:
+      - ../backend/.env
+    command: python scraper_service.py
+    environment:
+      - APP_ENV=production
+      - NODE_ID=${NODE_ID:-back-1}
+      - SERVICE_ADVERTISE_IP=${HOST_PRIVATE_IP:?Defina HOST_PRIVATE_IP em deploy/.env}
+      - SERVICE_INSTANCE_ID=scraper-amazon-${NODE_ID:-back-1}
+      - AWS_USE_EC2_METADATA=true
+      - SCRAPER_PORT=8003
+    ports:
+      - "8003:8003"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+  scraper-mercadolivre:
+    image: folheia-backend:latest
+    depends_on:
+      - catalog-api
+    env_file:
+      - ../backend/.env
+    command: python scraper_service_mercadolivre.py
+    environment:
+      - APP_ENV=production
+      - NODE_ID=${NODE_ID:-back-1}
+      - SERVICE_ADVERTISE_IP=${HOST_PRIVATE_IP:?Defina HOST_PRIVATE_IP em deploy/.env}
+      - SERVICE_INSTANCE_ID=scraper-ml-${NODE_ID:-back-1}
+      - AWS_USE_EC2_METADATA=true
+      - MERCADO_LIVRE_SCRAPER_PORT=8004
+    ports:
+      - "8004:8004"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped

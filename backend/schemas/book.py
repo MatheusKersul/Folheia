@@ -53,3 +53,21 @@ class RespostaBusca(BaseModel):
     isbn: str = "Não informado"
     titulo: Optional[str] = None
     ofertas: list[OfertaLivro]
+
+
+class SugestaoLivro(BaseModel):
+    """Item individual retornado pelo autocomplete do catálogo."""
+    isbn: Optional[str] = None
+    titulo: str
+    autor: Optional[str] = None
+    editora: Optional[str] = None
+    images_url: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class RespostaSugestoes(BaseModel):
+    """Lista ordenada de sugestões de autocomplete."""
+    tipo: str
+    termo: str
+    sugestoes: list[SugestaoLivro]

@@ -1,11 +1,16 @@
-
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
+
+backend_dir = Path(__file__).resolve().parent.parent
+if str(backend_dir) not in sys.path:
+    sys.path.insert(0, str(backend_dir))
 
 import requests
 
-from services.scraper_client import ScraperClient
 from core.errors import FalhaParada
+from services.scraper_client import ScraperClient
 
 
 class TestScraperClient(unittest.TestCase):

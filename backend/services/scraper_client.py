@@ -1,5 +1,6 @@
 #Responsável por se comunicar com o serviço scraper, que realiza o scraping de ofertas.
 import logging
+import os
 import requests
 
 from services.service_discovery import ServiceDiscovery
@@ -7,6 +8,17 @@ from core.errors import classificar_erro, FalhaParada
 
 
 logger = logging.getLogger(__name__)
+
+
+def _obter_timeout_scraper():
+    bruto = os.getenv("SCRAPER_CONNECT_TIMEOUT", "").strip()
+    if not bruto:
+        return 120
+    try:
+        connect_timeout = max(1.0, float(bruto))
+        return (connect_timeout, 120)
+    except ValueError:
+        return 120
 
 
 class ScraperClient:
@@ -55,7 +67,7 @@ class ScraperClient:
                 response = requests.post(
                     url,
                     json=payload,
-                    timeout=120
+                    timeout=_obter_timeout_scraper()
                 )
 
                 response.raise_for_status()

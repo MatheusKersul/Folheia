@@ -2,16 +2,35 @@ from contextlib import contextmanager
 from typing import Generator
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
-from core.config import DATABASE_URL, DATABASE_URL_REPLICA
+from core.config import (
+    DATABASE_URL,
+    DATABASE_URL_REPLICA,
+    DB_MAX_OVERFLOW,
+    DB_POOL_SIZE,
+    DB_SSLMODE,
+)
 
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+def _criar_engine(url: str, *, pool_size: int, max_overflow: int):
+    kwargs = {"pool_pre_ping": True}
+    if url.startswith("postgres"):
+        kwargs["pool_size"] = pool_size
+        kwargs["max_overflow"] = max_overflow
+        if DB_SSLMODE:
+            kwargs["connect_args"] = {"sslmode": DB_SSLMODE}
+    return create_engine(url, **kwargs)
 
-engine_replica = create_engine(
+
+engine = _criar_engine(
+    DATABASE_URL,
+    pool_size=DB_POOL_SIZE,
+    max_overflow=DB_MAX_OVERFLOW,
+)
+
+engine_replica = _criar_engine(
     DATABASE_URL_REPLICA or DATABASE_URL,
-    pool_pre_ping=True,
-    pool_size=20,
-    max_overflow=10
+    pool_size=DB_POOL_SIZE,
+    max_overflow=DB_MAX_OVERFLOW,
 )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

@@ -6,6 +6,11 @@ import time
 import requests
 from dotenv import load_dotenv
 
+try:
+    from scrappers.filtro_titulo import filtrar_ofertas_por_titulo
+except ImportError:
+    from filtro_titulo import filtrar_ofertas_por_titulo
+
 
 load_dotenv()
 
@@ -234,7 +239,7 @@ def executar_scraping_mercado_livre_por_titulo(
         if oferta:
             ofertas.append(oferta)
 
-    return ofertas
+    return filtrar_ofertas_por_titulo(ofertas, titulo)
 
 #BUSCA DE ANÚNCIOS PELO ISBN
 

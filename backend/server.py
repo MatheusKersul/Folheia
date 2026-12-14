@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from core.rate_limit_redis import RateLimitMiddleware
 
-from core.config import CORS_ORIGINS, IS_PRODUCTION, JWT_SECRET_KEY
+from core.config import CORS_ORIGINS, IS_PRODUCTION, JWT_SECRET_KEY, NODE_ID
 from core.database import SessionLocal
 from core.security import ErroAutenticacao, ErroCadastro
 from services.auth_service import login_user, register_user
@@ -33,7 +33,12 @@ app.add_middleware(
     allow_credentials=bool(CORS_ORIGINS),
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Accept", "X-Request-ID"],
-    expose_headers=["X-Request-ID", "X-RateLimit-Limit", "X-RateLimit-Remaining"],
+    expose_headers=[
+        "X-Request-ID",
+        "X-Served-By",
+        "X-RateLimit-Limit",
+        "X-RateLimit-Remaining",
+    ],
 )
 
 # Rate limiting de aplicação (defesa em profundidade ao AWS WAF).
@@ -46,11 +51,39 @@ async def cabecalhos_de_seguranca(request: Request, call_next):
     request.state.request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
     response = await call_next(request)
     response.headers["X-Request-ID"] = request.state.request_id
+    response.headers["X-Served-By"] = NODE_ID
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
     return response
+
+
+class StripApiPrefixMiddleware:
+    """Normaliza /api/* (AWS ALB) para as rotas internas mantendo /api no root_path."""
+
+    def __init__(self, asgi_app, prefix: str = "/api"):
+        self.app = asgi_app
+        self.prefix = prefix.rstrip("/")
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            path = scope.get("path") or ""
+            if path == self.prefix or path.startswith(f"{self.prefix}/"):
+                novo_escopo = dict(scope)
+                novo_escopo["path"] = path[len(self.prefix):] or "/"
+                novo_escopo["root_path"] = self.prefix
+                raw_path = scope.get("raw_path")
+                if isinstance(raw_path, (bytes, bytearray)):
+                    prefix_bytes = self.prefix.encode("latin-1")
+                    if raw_path.startswith(prefix_bytes):
+                        novo_escopo["raw_path"] = raw_path[len(prefix_bytes):] or b"/"
+                scope = novo_escopo
+        await self.app(scope, receive, send)
+
+
+# Outermost: roda antes de RateLimit, CORS e roteamento para unificar /api/* e /*
+app.add_middleware(StripApiPrefixMiddleware)
 
 
 @app.on_event("startup")

@@ -7,17 +7,26 @@ from fastapi import HTTPException, status
 import redis
 from sqlalchemy.orm import Session
 from core.config import TTL_LIVRO, TTL_NAO_ENCONTRADO
+from core.errors import ErroFolheia, FalhaParada, FalhaTemporizacao, FalhaValor
 from core.redis_client import (
     redis_client,
     redis_disponivel,
     registrar_falha_redis,
     registrar_sucesso_redis,
 )
-from crud.crud_book import find_book
-from schemas.book import RespostaLivros, OfertaLivro, RespostaBusca
+from crud.crud_book import find_book, sugerir_livros
+from schemas.book import (
+    OfertaLivro,
+    RespostaBusca,
+    RespostaLivros,
+    RespostaSugestoes,
+    SugestaoLivro,
+)
+from scrappers.filtro_titulo import normalizar_texto, titulo_compativel
 from services.scraper_client import ScraperClient
 
 logger = logging.getLogger("folheia.cache")
+TTL_SUGESTOES = 300
 
 async def buscar_livro_com_cache(
     db: Session,
@@ -137,6 +146,99 @@ async def buscar_livro_com_cache(
     return resposta
 
 
+async def sugerir_livros_com_cache(
+    db: Session,
+    tipo: str,
+    termo: str,
+    limite: int = 8,
+    cache_client: Optional[redis.Redis] = None,
+) -> RespostaSugestoes:
+    """
+    Retorna sugestões de autocomplete com cache curto no Redis (TTL 5 min)
+    e consulta na réplica de leitura usando pg_trgm + unaccent.
+    """
+    r_client = cache_client or redis_client
+    usar_circuito = cache_client is None
+
+    tipo_limpo = (tipo or "titulo").strip().lower()
+    if tipo_limpo not in {"isbn", "titulo", "autor"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Tipo de busca inválido: '{tipo}'. Tipos válidos: 'isbn', 'titulo', 'autor'.",
+        )
+
+    termo_limpo = (termo or "").strip()
+    limite_efetivo = max(1, min(int(limite), 15))
+
+    if tipo_limpo == "isbn":
+        termo_chave = termo_limpo.replace("-", "").replace(" ", "")
+        minimo = 3
+    else:
+        termo_chave = normalizar_texto(termo_limpo)
+        minimo = 2
+
+    if len(termo_chave) < minimo:
+        return RespostaSugestoes(tipo=tipo_limpo, termo=termo_limpo, sugestoes=[])
+
+    chave_cache = f"sugestoes:{tipo_limpo}:{termo_chave}:{limite_efetivo}"
+
+    cached_value = None
+    try:
+        if usar_circuito and not redis_disponivel():
+            raise ConnectionError("circuito do Redis aberto")
+        cached_value = r_client.get(chave_cache)
+        if usar_circuito:
+            registrar_sucesso_redis()
+    except Exception as err:
+        logger.debug("Cache de sugestões indisponível (%s): %s", chave_cache, err)
+        if usar_circuito:
+            registrar_falha_redis()
+        cached_value = None
+
+    if cached_value:
+        try:
+            return RespostaSugestoes.model_validate_json(cached_value)
+        except Exception:
+            pass
+
+    try:
+        itens = sugerir_livros(
+            db=db,
+            tipo=tipo_limpo,
+            termo=termo_limpo,
+            limite=limite_efetivo,
+        )
+    except ValueError as err:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(err),
+        )
+    except Exception as err:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Erro interno ao buscar sugestões: {str(err)}",
+        )
+
+    resposta = RespostaSugestoes(
+        tipo=tipo_limpo,
+        termo=termo_limpo,
+        sugestoes=[SugestaoLivro(**item) for item in itens],
+    )
+
+    try:
+        if usar_circuito and not redis_disponivel():
+            raise ConnectionError("circuito do Redis aberto")
+        r_client.set(chave_cache, resposta.model_dump_json(), ex=TTL_SUGESTOES)
+        if usar_circuito:
+            registrar_sucesso_redis()
+    except Exception as err:
+        if usar_circuito:
+            registrar_falha_redis()
+        logger.debug("Falha ao salvar sugestões no cache (%s): %s", chave_cache, err)
+
+    return resposta
+
+
 def _normalizar_url_oferta(url: str) -> str | None:
     """Normaliza a URL para identificar ofertas duplicadas."""
 
@@ -165,9 +267,13 @@ def _normalizar_url_oferta(url: str) -> str | None:
         return None
 
 
-def _preparar_ofertas(resultados: list) -> list[OfertaLivro]:
+def _preparar_ofertas(
+    resultados: list,
+    termo_busca: str | None = None,
+) -> list[OfertaLivro]:
     """
-    Valida, remove duplicatas por URL e ordena as ofertas pelo preço.
+    Valida, filtra por similaridade de título (quando informado),
+    remove duplicatas por URL e ordena as ofertas pelo preço.
     """
 
     ofertas_validas = []
@@ -217,6 +323,16 @@ def _preparar_ofertas(resultados: list) -> list[OfertaLivro]:
             logger.info(
                 "Oferta duplicada descartada: %s",
                 link
+            )
+            continue
+
+        titulo_oferta = resultado.get("titulo")
+        if termo_busca and not titulo_compativel(termo_busca, titulo_oferta):
+            logger.info(
+                "Oferta descartada por título não compatível com '%s': %s (%s)",
+                termo_busca,
+                titulo_oferta,
+                loja,
             )
             continue
 
@@ -284,10 +400,26 @@ async def buscar_precos_ofertas(
     scraper_amazon = ScraperClient()
 
     if tipo == "isbn":
-        resultados = await asyncio.to_thread(
-            scraper_amazon.executar_scraping,
-            termo
-        )
+        try:
+            resultados = await asyncio.to_thread(
+                scraper_amazon.executar_scraping,
+                termo
+            )
+        except FalhaValor as erro:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=erro.mensagem,
+            )
+        except (FalhaParada, FalhaTemporizacao) as erro:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=erro.mensagem,
+            )
+        except ErroFolheia as erro:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=erro.mensagem,
+            )
 
     else:
         scraper_mercadolivre = ScraperClient(
@@ -339,7 +471,10 @@ async def buscar_precos_ofertas(
                 detail="Não foi possível consultar nenhuma loja."
             )
 
-    ofertas_encontradas = _preparar_ofertas(resultados)
+    ofertas_encontradas = _preparar_ofertas(
+        resultados,
+        termo_busca=termo if tipo == "titulo" else None,
+    )
 
     return RespostaBusca(
         titulo=termo if tipo == "titulo" else None,

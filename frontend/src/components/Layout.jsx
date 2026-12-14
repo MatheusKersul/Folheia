@@ -5,9 +5,10 @@ import Footer from './Footer';
 import Header from './Header';
 
 const TITULOS = {
-  '/': 'Folheia — Encontre seu próximo livro',
+  '/': 'Folheia — Catálogo e Comparador de Livros',
   '/biblioteca': 'Minha biblioteca — Folheia',
-  '/scraper': 'Scrapers — Folheia',
+  '/scraper': 'Comparar preços — Folheia',
+  '/leitor': 'Leitor de eBook — Folheia',
   '/perfil': 'Meu perfil — Folheia',
   '/login': 'Entrar — Folheia',
   '/cadastro': 'Criar conta — Folheia',

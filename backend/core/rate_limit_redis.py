@@ -32,7 +32,7 @@ REGRAS = [
     ("/scp/", "scraping", RATE_LIMIT_SCRAPER, RATE_LIMIT_JANELA_SEGUNDOS),
 ]
 REGRA_PADRAO = ("geral", RATE_LIMIT_PADRAO, RATE_LIMIT_JANELA_SEGUNDOS)
-ROTAS_ISENTAS = {"/health", "/ready", "/docs", "/openapi.json", "/redoc"}
+ROTAS_ISENTAS = {"/live", "/health", "/ready", "/docs", "/openapi.json", "/redoc"}
 
 _hits: dict[str, deque] = defaultdict(deque)
 _lock = threading.Lock()

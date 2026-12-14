@@ -1,5 +1,11 @@
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
+
+backend_dir = Path(__file__).resolve().parent.parent
+if str(backend_dir) not in sys.path:
+    sys.path.insert(0, str(backend_dir))
 
 from fastapi import HTTPException
 
@@ -18,6 +24,7 @@ class TestBuscarPrecosOfertas(unittest.IsolatedAsyncioTestCase):
         amazon.executar_busca_por_titulo.return_value = [
             {
                 "loja": "Amazon",
+                "titulo": "Alice Através do Espelho - Edição Especial",
                 "preco": 39.90,
                 "link": "https://amazon.com.br/livro"
             }
@@ -26,6 +33,7 @@ class TestBuscarPrecosOfertas(unittest.IsolatedAsyncioTestCase):
         mercado_livre.executar_busca_por_titulo.return_value = [
             {
                 "loja": "Mercado Livre",
+                "titulo": "Livro Alice Através do Espelho Capa Dura",
                 "preco": 35.90,
                 "link": "https://mercadolivre.com.br/livro"
             }
@@ -48,6 +56,67 @@ class TestBuscarPrecosOfertas(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(client_class.call_count, 2)
 
+    async def test_busca_titulo_descarta_patrocinados_e_irrelevantes(self):
+        amazon = Mock()
+        mercado_livre = Mock()
+
+        amazon.executar_busca_por_titulo.return_value = [
+            {
+                "loja": "Amazon",
+                "titulo": "Dom Casmurro - Machado de Assis",
+                "preco": 39.90,
+                "link": "https://amazon.com.br/dom-casmurro"
+            },
+            {
+                "loja": "Amazon",
+                "titulo": "Kindle 11ª Geração - Mais leve e compacto",
+                "preco": 499.00,
+                "link": "https://amazon.com.br/kindle-patrocinado"
+            },
+            {
+                "loja": "Amazon",
+                "titulo": "Título não informado",
+                "preco": 25.00,
+                "link": "https://amazon.com.br/sem-titulo"
+            },
+        ]
+
+        mercado_livre.executar_busca_por_titulo.return_value = [
+            {
+                "loja": "Mercado Livre",
+                "titulo": "Livro Dom Casmurro Capa Dura",
+                "preco": 32.50,
+                "link": "https://mercadolivre.com.br/dom-casmurro"
+            },
+            {
+                "loja": "Mercado Livre",
+                "titulo": "Memórias Póstumas de Brás Cubas - Machado de Assis",
+                "preco": 28.00,
+                "link": "https://mercadolivre.com.br/bras-cubas"
+            },
+            {
+                "loja": "Mercado Livre",
+                "titulo": "Marca Página Magnético Kit 10 Unidades",
+                "preco": 15.00,
+                "link": "https://mercadolivre.com.br/marca-pagina"
+            },
+        ]
+
+        with patch(
+            "services.book_service.ScraperClient",
+            side_effect=[amazon, mercado_livre]
+        ):
+            resposta = await buscar_precos_ofertas("titulo", "Dom Casmurro")
+
+        self.assertEqual(len(resposta.ofertas), 2)
+        self.assertEqual(
+            [oferta.link for oferta in resposta.ofertas],
+            [
+                "https://mercadolivre.com.br/dom-casmurro",
+                "https://amazon.com.br/dom-casmurro",
+            ],
+        )
+
     async def test_busca_continua_se_uma_loja_falhar(self):
         amazon = Mock()
         mercado_livre = Mock()
@@ -55,6 +124,7 @@ class TestBuscarPrecosOfertas(unittest.IsolatedAsyncioTestCase):
         amazon.executar_busca_por_titulo.return_value = [
             {
                 "loja": "Amazon",
+                "titulo": "Dom Casmurro",
                 "preco": 39.90,
                 "link": "https://amazon.com.br/livro"
             }
@@ -101,7 +171,6 @@ class TestBuscarPrecosOfertas(unittest.IsolatedAsyncioTestCase):
                 )
 
         self.assertEqual(contexto.exception.status_code, 502)
-
 
     def test_ordena_ofertas_do_menor_para_o_maior_preco(self):
         resultados = [

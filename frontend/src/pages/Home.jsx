@@ -1,53 +1,39 @@
-import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
-  BadgeCheck,
   Barcode,
   BookOpen,
+  BookOpenText,
   BookPlus,
   Building2,
   CalendarDays,
   Check,
+  Clock,
   ExternalLink,
   FileText,
   LibraryBig,
   Search,
-  ShieldCheck,
+  ShoppingBag,
   Sparkles,
   Tag,
   User,
-  Zap,
 } from 'lucide-react';
 
 import { api } from '../api';
 import { useAuth } from '../auth/useAuth';
 import BookCover from '../components/BookCover';
-import HeaderDecoration from '../HeaderDecoration';
 import { useToast } from '../ui/useToast';
 
-const TIPOS_BUSCA = [
-  {
-    valor: 'titulo',
-    rotulo: 'Título',
-    icone: BookOpen,
-    placeholder: 'Ex.: Dom Casmurro',
-  },
-  {
-    valor: 'autor',
-    rotulo: 'Autor',
-    icone: User,
-    placeholder: 'Ex.: Machado de Assis',
-  },
-  {
-    valor: 'isbn',
-    rotulo: 'ISBN',
-    icone: Barcode,
-    placeholder: 'Ex.: 9788535902778',
-  },
-];
-
 const CHAVE_RECENTES = 'folheia.buscas-recentes';
+
+const SUGESTOES_INICIAIS = [
+  { tipo: 'titulo', termo: 'Dom Casmurro' },
+  { tipo: 'titulo', termo: 'Duna' },
+  { tipo: 'titulo', termo: '1984' },
+  { tipo: 'titulo', termo: 'O Pequeno Príncipe' },
+  { tipo: 'autor', termo: 'Machado de Assis' },
+];
 
 const FORMATADOR_MOEDA = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
@@ -71,125 +57,130 @@ function linkSeguro(link) {
 function lerRecentes() {
   try {
     const dados = JSON.parse(localStorage.getItem(CHAVE_RECENTES) || '[]');
-    return Array.isArray(dados) ? dados.slice(0, 5) : [];
+    return Array.isArray(dados) ? dados.slice(0, 6) : [];
   } catch {
     return [];
   }
+}
+
+function salvarRecentesLista(atuais, novoItem) {
+  const semDuplicado = atuais.filter(
+    (atual) =>
+      !(
+        atual.tipo === novoItem.tipo &&
+        atual.termo.toLowerCase() === novoItem.termo.toLowerCase()
+      ),
+  );
+  const atualizados = [novoItem, ...semDuplicado].slice(0, 6);
+  try {
+    localStorage.setItem(CHAVE_RECENTES, JSON.stringify(atualizados));
+  } catch {
+    /* armazenamento indisponível */
+  }
+  return atualizados;
 }
 
 function Home() {
   const { autenticado, token, logout } = useAuth();
   const { notificar } = useToast();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const entradaRef = useRef(null);
-  const resultadosRef = useRef(null);
+  const tipoParam = (searchParams.get('tipo') || 'titulo').toLowerCase();
+  const tipoAtivo = ['titulo', 'autor', 'isbn'].includes(tipoParam)
+    ? tipoParam
+    : 'titulo';
+  const termoAtivo = (searchParams.get('termo') || '').trim();
+  const chaveBusca = termoAtivo ? `${tipoAtivo}:${termoAtivo}` : '';
 
-  const [dadosLivro, setDadosLivro] = useState(null);
-  const [carregando, setCarregando] = useState(false);
-  const [termoBusca, setTermoBusca] = useState('');
-  const [tipoBusca, setTipoBusca] = useState('titulo');
-  const [erro, setErro] = useState('');
-  const [adicionando, setAdicionando] = useState(false);
-  const [adicionado, setAdicionado] = useState(false);
-  const [mensagemBiblioteca, setMensagemBiblioteca] = useState(null);
+  const [estadoBusca, setEstadoBusca] = useState({
+    chave: '',
+    dados: null,
+    erro: '',
+  });
   const [recentes, setRecentes] = useState(lerRecentes);
-  const [ofertas, setOfertas] = useState(null);
-  const [carregandoOfertas, setCarregandoOfertas] = useState(false);
-  const [erroOfertas, setErroOfertas] = useState('');
 
-  const tipoAtual =
-    TIPOS_BUSCA.find((tipo) => tipo.valor === tipoBusca) || TIPOS_BUSCA[0];
+  const [acaoBib, setAcaoBib] = useState({
+    chave: '',
+    adicionando: false,
+    adicionado: false,
+    mensagem: null,
+  });
+  const [estadoOfertas, setEstadoOfertas] = useState({
+    chave: '',
+    carregando: false,
+    lista: null,
+    erro: '',
+  });
 
   useEffect(() => {
-    const atalho = (evento) => {
-      const alvo = document.activeElement;
-      const digitando =
-        alvo &&
-        ['INPUT', 'TEXTAREA', 'SELECT'].includes(alvo.tagName);
+    if (!chaveBusca) {
+      return undefined;
+    }
 
-      if (evento.key === '/' && !digitando) {
-        evento.preventDefault();
-        entradaRef.current?.focus();
-      }
+    let cancelado = false;
+
+    api
+      .buscarLivros({ tipo: tipoAtivo, termo: termoAtivo })
+      .then((resultado) => {
+        if (cancelado) return;
+        setEstadoBusca({ chave: chaveBusca, dados: resultado, erro: '' });
+        setRecentes((atuais) =>
+          salvarRecentesLista(atuais, {
+            tipo: tipoAtivo,
+            termo: termoAtivo,
+            titulo: resultado.titulo,
+          }),
+        );
+      })
+      .catch((falha) => {
+        if (cancelado) return;
+        if (falha.status === 401) {
+          logout();
+        }
+        setEstadoBusca({
+          chave: chaveBusca,
+          dados: null,
+          erro: falha.message || 'Nenhuma obra encontrada.',
+        });
+      });
+
+    return () => {
+      cancelado = true;
     };
+  }, [chaveBusca, tipoAtivo, termoAtivo, logout]);
 
-    window.addEventListener('keydown', atalho);
-    return () => window.removeEventListener('keydown', atalho);
-  }, []);
+  const carregando = Boolean(chaveBusca && estadoBusca.chave !== chaveBusca);
+  const dadosLivro =
+    chaveBusca && estadoBusca.chave === chaveBusca ? estadoBusca.dados : null;
+  const erro =
+    chaveBusca && estadoBusca.chave === chaveBusca ? estadoBusca.erro : '';
 
-  const guardarRecente = (item) => {
-    setRecentes((atuais) => {
-      const semDuplicado = atuais.filter(
-        (atual) =>
-          !(
-            atual.tipo === item.tipo &&
-            atual.termo.toLowerCase() === item.termo.toLowerCase()
-          ),
-      );
+  const adicionando = acaoBib.chave === chaveBusca && acaoBib.adicionando;
+  const adicionado = acaoBib.chave === chaveBusca && acaoBib.adicionado;
+  const mensagemBiblioteca =
+    acaoBib.chave === chaveBusca ? acaoBib.mensagem : null;
 
-      const atualizados = [item, ...semDuplicado].slice(0, 5);
+  const carregandoOfertas =
+    estadoOfertas.chave === chaveBusca && estadoOfertas.carregando;
+  const ofertas =
+    estadoOfertas.chave === chaveBusca ? estadoOfertas.lista : null;
+  const erroOfertas =
+    estadoOfertas.chave === chaveBusca ? estadoOfertas.erro : '';
 
-      try {
-        localStorage.setItem(CHAVE_RECENTES, JSON.stringify(atualizados));
-      } catch {
-        /* armazenamento indisponível: segue sem persistir */
-      }
-
-      return atualizados;
-    });
+  const pesquisar = (tipo, termo) => {
+    const limpo = (termo || '').trim();
+    if (!limpo) return;
+    setSearchParams({ tipo, termo: limpo });
   };
 
   const limparRecentes = () => {
     setRecentes([]);
-    localStorage.removeItem(CHAVE_RECENTES);
-  };
-
-  const pesquisar = async (tipo, termoBruto) => {
-    const termo = (termoBruto || '').trim();
-
-    if (!termo) {
-      setErro('Digite um termo para pesquisar.');
-      entradaRef.current?.focus();
-      return;
-    }
-
-    setTipoBusca(tipo);
-    setTermoBusca(termo);
-    setErro('');
-    setDadosLivro(null);
-    setMensagemBiblioteca(null);
-    setAdicionado(false);
-    setOfertas(null);
-    setErroOfertas('');
-    setCarregando(true);
-
     try {
-      const resultado = await api.buscarLivros({ tipo, termo });
-      setDadosLivro(resultado);
-      guardarRecente({ tipo, termo, titulo: resultado.titulo });
-
-      if (window.matchMedia('(max-width: 920px)').matches) {
-        window.setTimeout(() => {
-          resultadosRef.current?.scrollIntoView({
-            behavior: 'smooth',
-            block: 'start',
-          });
-        }, 80);
-      }
-    } catch (falha) {
-      if (falha.status === 401) {
-        logout();
-      }
-      setErro(falha.message);
-    } finally {
-      setCarregando(false);
+      localStorage.removeItem(CHAVE_RECENTES);
+    } catch {
+      /* armazenamento indisponível */
     }
-  };
-
-  const enviarBusca = (evento) => {
-    evento.preventDefault();
-    pesquisar(tipoBusca, termoBusca);
   };
 
   const adicionarNaBiblioteca = async () => {
@@ -199,15 +190,23 @@ function Home() {
       return;
     }
 
-    setAdicionando(true);
-    setMensagemBiblioteca(null);
+    setAcaoBib({
+      chave: chaveBusca,
+      adicionando: true,
+      adicionado: false,
+      mensagem: null,
+    });
 
     try {
       await api.adicionarLivro(token, { isbn: dadosLivro.isbn });
-      setAdicionado(true);
-      setMensagemBiblioteca({
-        tipo: 'success',
-        texto: 'Obra adicionada à sua biblioteca.',
+      setAcaoBib({
+        chave: chaveBusca,
+        adicionando: false,
+        adicionado: true,
+        mensagem: {
+          tipo: 'success',
+          texto: 'Obra adicionada à sua biblioteca.',
+        },
       });
       notificar('Obra adicionada à sua biblioteca.', 'success');
     } catch (falha) {
@@ -218,45 +217,58 @@ function Home() {
       }
 
       const tipo = falha.status === 409 ? 'info' : 'error';
-      setMensagemBiblioteca({ tipo, texto: falha.message });
+      setAcaoBib({
+        chave: chaveBusca,
+        adicionando: false,
+        adicionado: falha.status === 409,
+        mensagem: { tipo, texto: falha.message },
+      });
       notificar(falha.message, tipo);
-    } finally {
-      setAdicionando(false);
     }
   };
 
   const compararOfertas = async () => {
     if (!autenticado) {
-      notificar('Entre na sua conta para consultar ofertas ao vivo na Amazon.', 'info');
+      notificar('Entre na sua conta para consultar ofertas ao vivo.', 'info');
       navigate('/login', { state: { from: '/' } });
       return;
     }
 
-    setCarregandoOfertas(true);
-    setErroOfertas('');
-    setOfertas(null);
+    setEstadoOfertas({
+      chave: chaveBusca,
+      carregando: true,
+      lista: null,
+      erro: '',
+    });
 
     try {
-      const temIsbn = Boolean(dadosLivro.isbn && dadosLivro.isbn !== 'Não informado');
       const resposta = await api.buscarPrecos(token, {
-        tipo: temIsbn ? 'isbn' : 'titulo',
-        termo: temIsbn ? dadosLivro.isbn : dadosLivro.titulo,
+        tipo: 'titulo',
+        termo: dadosLivro.titulo,
       });
 
       const lista = [...(resposta?.ofertas || [])].sort(
         (a, b) => Number(a.preco) - Number(b.preco),
       );
 
-      setOfertas(lista);
+      setEstadoOfertas({
+        chave: chaveBusca,
+        carregando: false,
+        lista,
+        erro: '',
+      });
     } catch (falha) {
       if (falha.status === 401) {
         logout();
         navigate('/login', { state: { from: '/' } });
         return;
       }
-      setErroOfertas(falha.message);
-    } finally {
-      setCarregandoOfertas(false);
+      setEstadoOfertas({
+        chave: chaveBusca,
+        carregando: false,
+        lista: null,
+        erro: falha.message,
+      });
     }
   };
 
@@ -301,117 +313,57 @@ function Home() {
       : null;
 
   return (
-    <div className="home">
-      <section className="hero">
-        <HeaderDecoration className="hero__decoration" />
-
-        <div className="hero__content">
-          <span className="eyebrow">
-            <Sparkles aria-hidden="true" />
-            Catálogo de obras e ofertas
-          </span>
-
-          <h1>
-            Encontre o próximo <span className="hero__highlight">capítulo</span>{' '}
-            da sua estante.
-          </h1>
-
-          <p className="hero__lead">
-            Busque por título, autor ou ISBN, descubra os detalhes da edição e
-            compare ofertas em poucos segundos.
-          </p>
-
-          <form
-            className={`hero__search ${carregando ? 'is-loading' : ''}`}
-            onSubmit={enviarBusca}
-            aria-busy={carregando}
-          >
-            <div className="search-tabs" role="tablist" aria-label="Tipo de busca">
-              {TIPOS_BUSCA.map(({ valor, rotulo, icone: Icone }) => (
-                <button
-                  key={valor}
-                  type="button"
-                  role="tab"
-                  aria-selected={tipoBusca === valor}
-                  className={`search-tab ${tipoBusca === valor ? 'is-active' : ''}`}
-                  onClick={() => {
-                    setTipoBusca(valor);
-                    setErro('');
-                    entradaRef.current?.focus();
-                  }}
-                >
-                  <Icone aria-hidden="true" />
-                  {rotulo}
-                </button>
-              ))}
-            </div>
-
-            <div className="search-box">
-              <Search className="search-box__icon" aria-hidden="true" />
-              <input
-                ref={entradaRef}
-                type={tipoBusca === 'isbn' ? 'search' : 'text'}
-                className="search-box__input"
-                placeholder={tipoAtual.placeholder}
-                aria-label={`Buscar por ${tipoAtual.rotulo}`}
-                inputMode={tipoBusca === 'isbn' ? 'numeric' : 'text'}
-                value={termoBusca}
-                onChange={(evento) => {
-                  setTermoBusca(evento.target.value);
-                  setErro('');
-                }}
-              />
-              <button type="submit" className="search-box__submit">
-                Buscar
-                <ArrowRight aria-hidden="true" />
+    <div className="home home--compact">
+      {/* Faixa compacta de contexto e buscas recentes */}
+      {(chaveBusca || recentes.length > 0) && (
+        <div className="context-strip">
+          {chaveBusca ? (
+            <div className="context-strip__summary">
+              <Search size={14} aria-hidden="true" />
+              <span>
+                Resultados no catálogo para <strong>“{termoAtivo}”</strong>{' '}
+                <em>({tipoAtivo})</em>
+              </span>
+              <button
+                type="button"
+                className="context-strip__clear"
+                onClick={() => setSearchParams({})}
+              >
+                Limpar busca
               </button>
             </div>
-
-            <div className="hero__meta">
-              <span>
-                <BadgeCheck aria-hidden="true" />
-                Catálogo verificado
-              </span>
-              <span>
-                <Zap aria-hidden="true" />
-                Resposta com cache inteligente
-              </span>
-              <span>
-                <ShieldCheck aria-hidden="true" />
-                Biblioteca privada
-              </span>
+          ) : (
+            <div className="context-strip__summary">
+              <Clock size={14} aria-hidden="true" />
+              <span>Continue de onde parou:</span>
             </div>
+          )}
 
-            {recentes.length > 0 && (
-              <div className="hero__recent">
-                <span className="hero__recent-label">Buscas recentes:</span>
-
-                {recentes.map((item) => (
-                  <button
-                    key={`${item.tipo}-${item.termo}`}
-                    type="button"
-                    className="recent-chip"
-                    onClick={() => pesquisar(item.tipo, item.termo)}
-                  >
-                    <Search aria-hidden="true" />
-                    {item.titulo || item.termo}
-                  </button>
-                ))}
-
+          {recentes.length > 0 && (
+            <div className="context-strip__chips">
+              {recentes.map((item) => (
                 <button
+                  key={`${item.tipo}-${item.termo}`}
                   type="button"
-                  className="recent-clear"
-                  onClick={limparRecentes}
+                  className="strip-chip"
+                  onClick={() => pesquisar(item.tipo, item.termo)}
                 >
-                  limpar
+                  {item.titulo || item.termo}
                 </button>
-              </div>
-            )}
-          </form>
+              ))}
+              <button
+                type="button"
+                className="strip-chip strip-chip--clear"
+                onClick={limparRecentes}
+              >
+                limpar
+              </button>
+            </div>
+          )}
         </div>
-      </section>
+      )}
 
-      <div className="results" ref={resultadosRef}>
+      <div className="results">
         {erro && (
           <div className="alert alert--error" role="alert">
             {erro}
@@ -449,11 +401,15 @@ function Home() {
               />
 
               <div className="result-card__body">
-                <span className="result-card__eyebrow">Resultado da busca</span>
-                <h2 className="result-card__title">{dadosLivro.titulo}</h2>
-                {dadosLivro.autor && (
-                  <p className="result-card__author">por {dadosLivro.autor}</p>
-                )}
+                <div className="result-card__head">
+                  <div>
+                    <span className="result-card__eyebrow">Catálogo oficial</span>
+                    <h1 className="result-card__title">{dadosLivro.titulo}</h1>
+                    {dadosLivro.autor && (
+                      <p className="result-card__author">por {dadosLivro.autor}</p>
+                    )}
+                  </div>
+                </div>
 
                 <div className="result-card__divider" />
 
@@ -483,7 +439,7 @@ function Home() {
                 <div className="result-card__actions">
                   <button
                     type="button"
-                    className="btn btn--primary"
+                    className="btn btn--primary btn--compact"
                     onClick={adicionarNaBiblioteca}
                     disabled={adicionando || adicionado}
                   >
@@ -497,13 +453,13 @@ function Home() {
                     {adicionando
                       ? 'Adicionando...'
                       : adicionado
-                        ? 'Já está na sua biblioteca'
-                        : 'Adicionar à minha biblioteca'}
+                        ? 'Na sua biblioteca'
+                        : 'Adicionar à biblioteca'}
                   </button>
 
                   <button
                     type="button"
-                    className="btn btn--outline"
+                    className="btn btn--outline btn--compact"
                     onClick={compararOfertas}
                     disabled={carregandoOfertas}
                   >
@@ -512,8 +468,16 @@ function Home() {
                     ) : (
                       <Tag aria-hidden="true" />
                     )}
-                    {carregandoOfertas ? 'Consultando lojas...' : 'Comparar ofertas'}
+                    {carregandoOfertas ? 'Consultando lojas...' : 'Ver preços aqui'}
                   </button>
+
+                  <Link
+                    to={`/scraper?tipo=titulo&termo=${encodeURIComponent(dadosLivro.titulo)}`}
+                    className="btn btn--ghost btn--compact"
+                  >
+                    <ShoppingBag size={14} aria-hidden="true" />
+                    Comparar lado a lado
+                  </Link>
                 </div>
               </div>
             </article>
@@ -524,7 +488,7 @@ function Home() {
                   <div>
                     <h3>Ofertas encontradas</h3>
                     <p>
-                      Preços informados por lojas parceiras para “{dadosLivro.titulo}”.
+                      Amazon e Mercado Livre para “{dadosLivro.titulo}”.
                     </p>
                   </div>
                   {ofertas && ofertas.length > 0 && (
@@ -539,10 +503,7 @@ function Home() {
                 {carregandoOfertas && (
                   <div className="offer-list" aria-hidden="true">
                     {Array.from({ length: 3 }).map((_, indice) => (
-                      <div
-                        className="skeleton skeleton--offer"
-                        key={indice}
-                      />
+                      <div className="skeleton skeleton--offer" key={indice} />
                     ))}
                   </div>
                 )}
@@ -555,30 +516,30 @@ function Home() {
 
                 {!carregandoOfertas && ofertas && ofertas.length === 0 && (
                   <div className="alert alert--info">
-                    Nenhuma oferta disponível no momento. Tente novamente mais
-                    tarde.
+                    Nenhuma oferta encontrada no momento para este título.
                   </div>
                 )}
 
                 {!carregandoOfertas && ofertas && ofertas.length > 0 && (
                   <div className="offer-list">
-                    {ofertas.map((oferta) => {
+                    {ofertas.map((oferta, indice) => {
                       const melhor =
                         Number(oferta.preco) === Number(menorPreco);
 
                       return (
                         <div
                           className={`offer ${melhor ? 'offer--best' : ''}`}
-                          key={`${oferta.loja}-${oferta.preco}`}
+                          key={`${oferta.loja}-${oferta.link}-${indice}`}
                         >
                           <div className="offer__store">
                             <span className="offer__logo" aria-hidden="true">
                               {(oferta.loja || '?').charAt(0).toUpperCase()}
                             </span>
                             <div>
-                              <strong>{oferta.loja}</strong>
+                              <strong>{oferta.titulo || oferta.loja}</strong>
                               <span>
-                                {melhor ? 'Melhor preço encontrado' : 'Loja parceira'}
+                                {oferta.loja}
+                                {melhor ? ' • Menor preço' : ''}
                               </span>
                             </div>
                           </div>
@@ -602,10 +563,7 @@ function Home() {
                               <ExternalLink aria-hidden="true" />
                             </a>
                           ) : (
-                            <span
-                              className="offer__link offer__link--disabled"
-                              title="Link indisponível para esta oferta"
-                            >
+                            <span className="offer__link offer__link--disabled">
                               Indisponível
                             </span>
                           )}
@@ -620,71 +578,70 @@ function Home() {
         )}
 
         {!carregando && !dadosLivro && !erro && (
-          <>
-            <div className="empty-hint">
-              <span className="empty-hint__icon" aria-hidden="true">
-                <Search />
-              </span>
-              <div>
-                <h3>Pronto para começar?</h3>
+          <div className="home-discovery">
+            <section className="compact-banner">
+              <div className="compact-banner__text">
+                <span className="compact-banner__eyebrow">
+                  <Sparkles size={12} aria-hidden="true" />
+                  Catálogo + Comparador + Leitor
+                </span>
+                <h1>Encontre livros, compare preços e leia no navegador.</h1>
                 <p>
-                  Digite um título, autor ou ISBN acima e pressione{' '}
-                  <strong>Buscar</strong>. Dica: use a tecla{' '}
-                  <kbd>/</kbd> para focar a barra de pesquisa.
+                  Use a barra de busca no topo (atalho <kbd>/</kbd>) com sugestões
+                  instantâneas ou escolha um título abaixo para começar.
                 </p>
               </div>
+
+              <div className="compact-banner__chips">
+                {SUGESTOES_INICIAIS.map((item) => (
+                  <button
+                    key={`${item.tipo}-${item.termo}`}
+                    type="button"
+                    className="banner-chip"
+                    onClick={() => pesquisar(item.tipo, item.termo)}
+                  >
+                    <Search size={12} aria-hidden="true" />
+                    {item.termo}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            <div className="quick-cards">
+              <Link to="/scraper" className="quick-card">
+                <span className="quick-card__icon" aria-hidden="true">
+                  <ShoppingBag size={18} />
+                </span>
+                <div className="quick-card__body">
+                  <h3>Comparar Preços</h3>
+                  <p>Amazon e Mercado Livre lado a lado com filtro de relevância.</p>
+                </div>
+                <ArrowRight size={15} className="quick-card__arrow" aria-hidden="true" />
+              </Link>
+
+              <Link to="/leitor" className="quick-card">
+                <span className="quick-card__icon" aria-hidden="true">
+                  <BookOpenText size={18} />
+                </span>
+                <div className="quick-card__body">
+                  <h3>Leitor de eBook</h3>
+                  <p>Leia arquivos .EPUB ou a amostra de Duna com tema sépia e escuro.</p>
+                </div>
+                <ArrowRight size={15} className="quick-card__arrow" aria-hidden="true" />
+              </Link>
+
+              <Link to="/biblioteca" className="quick-card">
+                <span className="quick-card__icon" aria-hidden="true">
+                  <LibraryBig size={18} />
+                </span>
+                <div className="quick-card__body">
+                  <h3>Minha Biblioteca</h3>
+                  <p>Guarde obras do catálogo ou cadastre suas próprias edições.</p>
+                </div>
+                <ArrowRight size={15} className="quick-card__arrow" aria-hidden="true" />
+              </Link>
             </div>
-
-            <div className="features">
-              <article className="feature-card">
-                <span className="feature-card__step" aria-hidden="true">
-                  01
-                </span>
-                <span className="feature-card__icon" aria-hidden="true">
-                  <Search />
-                </span>
-                <div>
-                  <h3>Encontre a edição certa</h3>
-                  <p>
-                    Consultas por título, autor ou ISBN com respostas rápidas do
-                    catálogo.
-                  </p>
-                </div>
-              </article>
-
-              <article className="feature-card">
-                <span className="feature-card__step" aria-hidden="true">
-                  02
-                </span>
-                <span className="feature-card__icon" aria-hidden="true">
-                  <Tag />
-                </span>
-                <div>
-                  <h3>Compare ofertas</h3>
-                  <p>
-                    Veja preços em diferentes lojas e escolha a melhor opção para
-                    você.
-                  </p>
-                </div>
-              </article>
-
-              <article className="feature-card">
-                <span className="feature-card__step" aria-hidden="true">
-                  03
-                </span>
-                <span className="feature-card__icon" aria-hidden="true">
-                  <LibraryBig />
-                </span>
-                <div>
-                  <h3>Monte sua estante</h3>
-                  <p>
-                    Adicione obras ao catálogo ou registre edições próprias na
-                    sua biblioteca.
-                  </p>
-                </div>
-              </article>
-            </div>
-          </>
+          </div>
         )}
       </div>
     </div>

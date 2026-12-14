@@ -63,8 +63,8 @@
     "Helvetica Neue", Arial, sans-serif;
 
   /* Layout */
-  --largura-max: 1180px;
-  --altura-header: 62px;
+  --largura-max: 1360px;
+  --altura-header: 54px;
 
   font-family: var(--fonte-texto);
   color: var(--texto);

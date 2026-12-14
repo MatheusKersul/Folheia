@@ -3,10 +3,13 @@ import os
 import socket
 
 import boto3
+import requests
 from botocore.exceptions import BotoCoreError, ClientError
 
 
 logger = logging.getLogger(__name__)
+
+IMDS_BASE_URL = "http://169.254.169.254/latest"
 
 
 class ServiceDiscovery:
@@ -38,6 +41,58 @@ class ServiceDiscovery:
         finally:
             connection.close()
 
+    def _get_ec2_metadata(self, path: str) -> str | None:
+        """Consulta metadados da EC2 via IMDSv2 com timeout curto."""
+        try:
+            token_resp = requests.put(
+                f"{IMDS_BASE_URL}/api/token",
+                headers={"X-aws-ec2-metadata-token-ttl-seconds": "60"},
+                timeout=0.5,
+            )
+            token_resp.raise_for_status()
+            token = token_resp.text.strip()
+            meta_resp = requests.get(
+                f"{IMDS_BASE_URL}/meta-data/{path.lstrip('/')}",
+                headers={"X-aws-ec2-metadata-token": token},
+                timeout=0.5,
+            )
+            meta_resp.raise_for_status()
+            valor = meta_resp.text.strip()
+            return valor or None
+        except requests.RequestException:
+            return None
+
+    def _usar_imds(self) -> bool:
+        flag = os.getenv("AWS_USE_EC2_METADATA", "").strip().lower()
+        if flag in ("true", "1", "yes"):
+            return True
+        if flag in ("false", "0", "no"):
+            return False
+        app_env = os.getenv("APP_ENV", "development").strip().lower()
+        return app_env in ("production", "prod")
+
+    def _resolve_advertise_ip(self) -> str:
+        ip_configurado = os.getenv("SERVICE_ADVERTISE_IP", "").strip()
+        if ip_configurado:
+            return ip_configurado
+        if self._usar_imds():
+            ip_ec2 = self._get_ec2_metadata("local-ipv4")
+            if ip_ec2:
+                return ip_ec2
+        return self._get_local_ip()
+
+    def _resolve_instance_id(self, instance_id: str | None) -> str:
+        if instance_id:
+            return instance_id
+        id_configurado = os.getenv("SERVICE_INSTANCE_ID", "").strip()
+        if id_configurado:
+            return id_configurado
+        if self._usar_imds():
+            ec2_id = self._get_ec2_metadata("instance-id")
+            if ec2_id:
+                return f"service-{ec2_id}"
+        return f"service-{socket.gethostname()}"
+
     def register_instance(
         self,
         service_id: str,
@@ -48,10 +103,8 @@ class ServiceDiscovery:
         Registra uma instância de um serviço no AWS Cloud Map.
         """
 
-        ip = self._get_local_ip()
-
-        if instance_id is None:
-            instance_id = f"service-{socket.gethostname()}"
+        ip = self._resolve_advertise_ip()
+        instance_id = self._resolve_instance_id(instance_id)
 
         logger.info("Registrando serviço no Cloud Map...")
         logger.info("Service ID: %s", service_id)

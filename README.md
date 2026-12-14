@@ -60,6 +60,52 @@ Nesta etapa foram implementados os pilares de **Sistemas Distribuídos** no ecos
 * **Backend:** Endpoints em [`backend/routers/admin.py`](backend/routers/admin.py) para diagnóstico de memória, réplicas ativas, contagem de workers online, inspeção categorizada de chaves e purga de filas.
 * **Frontend:** Interface React em [`frontend/src/AdminDashboard.jsx`](frontend/src/AdminDashboard.jsx) (acessível via rota `#admin` ou botão no cabeçalho), exibindo o papel do cluster (`MASTER`/`SLAVE`), réplicas conectadas e gráficos de uso de memória.
 
+### Quarta Entrega: Tolerância a Falhas, Segurança e Monitoramento
+
+Nesta etapa foram consolidados os requisitos de **resiliência operacional**, **segurança de ponta a ponta** e **observabilidade** da plataforma:
+
+#### 1. Mecanismos de Tolerância a Falhas (Detecção e Recuperação)
+* **Taxonomia e Classificação de Falhas Distribuídas:**
+  * Implementação em [`backend/core/errors.py`](backend/core/errors.py) (`ErroFolheia` e `classificar_erro`), mapeando exceções nos cinco modelos clássicos de sistemas distribuídos: **Falha de Parada** (`FalhaParada`), **Falha de Omissão** (`FalhaOmissaoRecebimento` / `FalhaOmissaoEnvio`), **Falha de Temporização** (`FalhaTemporizacao`), **Falha de Resposta** (`FalhaValor` / `FalhaTransicaoEstado`) e **Falha Arbitrária** (`FalhaArbitraria`), definindo automaticamente se cada falha é retentável (`retryable`).
+* **Retentativas com Backoff Exponencial e Dead-Letter Queue (DLQ):**
+  * Implementação em [`backend/services/queue_service.py`](backend/services/queue_service.py) (`agendar_retry` e `promover_retries_prontos`), utilizada pelos consumidores [`backend/worker.py`](backend/worker.py) e [`backend/catalog_worker.py`](backend/catalog_worker.py).
+  * Falhas transitórias são agendadas em *Sorted Sets* (`<fila>:retry`) com backoff exponencial (`5s -> 10s -> 20s`, até 3 tentativas) e promovidas automaticamente de volta à fila quando o intervalo expira.
+  * Erros não retentáveis ou que excedem o limite de tentativas são isolados na *Dead-Letter Queue* (`<fila>:dlq`) com metadados do erro para diagnóstico posterior.
+* **Circuit Breaker e Degradação Graciosa (Fallbacks):**
+  * **Circuit Breaker do Redis:** [`backend/core/redis_client.py`](backend/core/redis_client.py) controla uma janela de abertura de circuito de 15 segundos após falhas (`redis_disponivel`, `registrar_falha_redis`, `registrar_sucesso_redis`), evitando timeouts em cascata.
+  * **Fallbacks Automáticos:** Na indisponibilidade do Redis, o *rate limiting* ([`backend/core/rate_limit_redis.py`](backend/core/rate_limit_redis.py)) alterna para janela deslizante em memória local; a consulta de catálogo acessa diretamente o banco; e a validação/revogação de tokens degrada de forma segura sem interromper o logout.
+* **Detecção de Queda, Load Balancing e Recuperação:**
+  * **API Replicada com Nginx:** [`backend/nginx/nginx.conf`](backend/nginx/nginx.conf) distribui o tráfego entre `catalog-api-1` e `catalog-api-2` via `least_conn` com detecção passiva (`max_fails=3`, `fail_timeout=15s`) e redirecionamento automático (`proxy_next_upstream` para erros, timeouts e HTTP 502/503/504).
+  * **Failover entre Scrapers:** [`backend/services/scraper_client.py`](backend/services/scraper_client.py) percorre dinamicamente as instâncias registradas no AWS Cloud Map, realizando failover automático quando uma instância está inacessível.
+  * **Saúde de Conexões e Processos:** `pool_pre_ping=True` no SQLAlchemy ([`backend/core/database.py`](backend/core/database.py)), *healthchecks* ativos no [`backend/docker-compose.yaml`](backend/docker-compose.yaml), heartbeats periódicos dos workers (`worker:heartbeat:<id>`, TTL 25s) e tratamento de `SIGINT`/`SIGTERM` para *graceful shutdown*.
+* **Validação Automatizada:** Coberta pela suíte [`backend/tests/test_fault_tolerance.py`](backend/tests/test_fault_tolerance.py).
+
+#### 2. Configuração de Segurança: Criptografia, Autenticação e Autorização
+* **Criptografia e Proteção de Credenciais:**
+  * **Hashing de Senhas:** Armazenamento exclusivo de hashes gerados com `bcrypt` e *salt* aleatório em [`backend/core/security.py`](backend/core/security.py), com política mínima de força (mínimo de 8 caracteres, letras e números, limite de 72 bytes).
+  * **Assinatura de Tokens e Proteção de Segredos:** Tokens JWT assinados com `HS256` contendo `sub`, `jti`, `type`, `iat`, `exp` e `amr`. Em [`backend/server.py`](backend/server.py), a validação de *startup* impede a inicialização em produção caso a chave secreta padrão não tenha sido substituída.
+  * **Cabeçalhos de Segurança HTTP e CORS Restrito:** Middleware em [`backend/server.py`](backend/server.py) aplica `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy` e CORS limitado às origens definidas em `CORS_ORIGINS`.
+* **Autenticação (JWT, MFA/TOTP e Revogação):**
+  * Fluxo completo em [`backend/routers/auth.py`](backend/routers/auth.py) e [`backend/services/auth_service.py`](backend/services/auth_service.py): cadastro com verificação de e-mail (`POST /auth/verify-email`), login (`POST /auth/login`) e consulta de sessão (`GET /auth/me`).
+  * **Autenticação Multifator (MFA via TOTP):** Segredos Base32 com 20 bytes de entropia e códigos de 6 dígitos (`HMAC-SHA1`) validados em tempo constante (`hmac.compare_digest`), com rotas `/auth/mfa/setup`, `/auth/mfa/enable`, `/auth/mfa/verify` e `/auth/mfa/disable`. Contas com MFA ativo exigem o claim `amr` contendo `"otp"`.
+  * **Revogação de Sessão (Denylist):** `POST /auth/logout` registra o `jti` do token em `revoked:jti:<jti>` no Redis até sua expiração natural.
+* **Autorização (RBAC, Privacidade e Rate Limiting):**
+  * **RBAC em Tempo Real:** Dependências `require_role` e `get_current_admin` em [`backend/core/deps.py`](backend/core/deps.py) validam o papel do usuário diretamente no banco a cada requisição (efeito imediato em alterações de privilégio), protegendo todas as rotas `/admin/*` com `403 Forbidden` para usuários não administradores e bloqueando endpoints de caos em produção (`ENABLE_CHAOS_ENDPOINTS`).
+  * **Escopo por Titular e LGPD:** Rotas protegidas (`/biblioteca` e `/perfil` em [`backend/routers/profile.py`](backend/routers/profile.py)) derivam o usuário exclusivamente do `sub` do JWT assinado, oferecendo gestão de consentimentos, exportação de dados (JSON/CSV) e exclusão/anonimização de conta.
+  * **Rate Limiting em Camadas:** Controle de taxa na borda via Nginx (`limit_req_zone` de 10 req/s com *burst* de 20 em [`backend/nginx/nginx.conf`](backend/nginx/nginx.conf)) e na aplicação via [`backend/core/rate_limit_redis.py`](backend/core/rate_limit_redis.py) com limites por grupo (`/auth/login`, `/auth/register`, `/scp/` e geral), retornando HTTP `429` e cabeçalhos `Retry-After`, `X-RateLimit-Limit` e `X-RateLimit-Remaining`.
+* **Validação Automatizada:** Coberta pela suíte [`backend/tests/test_security.py`](backend/tests/test_security.py).
+
+#### 3. Logs Básicos e Monitoramento
+* **Correlação de Requisições e Logs Operacionais:**
+  * **Rastreabilidade (`X-Request-ID`):** O middleware HTTP em [`backend/server.py`](backend/server.py) gera ou propaga o cabeçalho `X-Request-ID` em todas as requisições e respostas, vinculando eventos da API aos registros de auditoria.
+  * **Logs de Serviços e Workers:** Uso padronizado do módulo `logging` do Python em [`backend/worker.py`](backend/worker.py), [`backend/catalog_worker.py`](backend/catalog_worker.py), [`backend/services/scraper_client.py`](backend/services/scraper_client.py) e [`backend/core/rate_limit_redis.py`](backend/core/rate_limit_redis.py), registrando timestamp, nível (`INFO`, `WARNING`, `ERROR`), PID do processo, duração das execuções, classificação de falhas, envios para retry/DLQ e ativações de fallback.
+* **Trilha de Auditoria Persistente:**
+  * Implementação em [`backend/core/audit.py`](backend/core/audit.py) (`registrar_auditoria`), registrando operações sensíveis (login, falhas de login, MFA, logout, alterações de perfil/consentimento, exportação/exclusão de conta, moderação e ações administrativas) com `usuario_id`, `acao`, `entidade`, `ip`, `user_agent`, `request_id` e detalhes em JSON.
+  * Consulta administrativa disponível em `GET /admin/auditoria` ([`backend/routers/admin.py`](backend/routers/admin.py)) com filtro por tipo de ação e paginação por limite.
+* **Monitoramento de Saúde e Telemetria:**
+  * **Healthchecks:** Endpoints `GET /health` e `GET /testar-conexao` em [`backend/routers/system.py`](backend/routers/system.py) validando conectividade com PostgreSQL (RDS) e Redis, além de `/health` no Nginx e *healthchecks* periódicos dos containers no Docker Compose.
+  * **Telemetria em Tempo Real:** Endpoint `GET /admin/telemetria/redis` ([`backend/routers/admin.py`](backend/routers/admin.py)) e painel [`frontend/src/AdminDashboard.jsx`](frontend/src/AdminDashboard.jsx) monitorando memória, uptime, réplicas, filas, locks ativos, heartbeats dos workers e histórico das últimas 50 execuções (`metrics:worker:historico` e `metrics:worker:<worker_id>`).
+
 ---
 
 ## 🏗️ Estrutura Atual do Repositório

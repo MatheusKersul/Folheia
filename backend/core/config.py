@@ -1,5 +1,6 @@
 import os
 import re
+import socket
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -48,6 +49,15 @@ JWT_EXPIRACAO_MINUTOS = int(os.getenv("JWT_EXPIRACAO_MINUTOS", "60"))
 APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
 IS_PRODUCTION = APP_ENV in ("production", "prod")
 DEBUG = os.getenv("DEBUG", "false").strip().lower() in ("true", "1", "yes")
+NODE_ID = os.getenv("NODE_ID", "").strip() or socket.gethostname()
+
+# TLS e pool de conexões do PostgreSQL (RDS)
+DB_SSLMODE = os.getenv(
+    "DB_SSLMODE",
+    "require" if IS_PRODUCTION else "",
+).strip()
+DB_POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "5"))
+DB_MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", "5"))
 
 # Origens permitidas no CORS (separadas por vírgula). Em produção o padrão é vazio.
 CORS_ORIGINS = [

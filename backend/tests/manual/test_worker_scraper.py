@@ -1,11 +1,14 @@
+import sys
+from pathlib import Path
+
+backend_dir = Path(__file__).resolve().parent.parent.parent
+if str(backend_dir) not in sys.path:
+    sys.path.insert(0, str(backend_dir))
 
 from dotenv import load_dotenv
 
 from services.queue_service import QueueService
 from worker import processar_tarefa
-
-
-load_dotenv()
 
 
 class QueueServiceTeste(QueueService):
@@ -67,15 +70,22 @@ class ScraperClientTeste:
         ]
 
 
-scraper_client = ScraperClientTeste()
-queue_service = QueueServiceTeste()
+def main():
+    load_dotenv()
 
-tarefa = {
-    "isbn": "9788594540188"
-}
+    scraper_client = ScraperClientTeste()
+    queue_service = QueueServiceTeste()
 
-processar_tarefa(
-    queue_service,
-    scraper_client,
-    tarefa
-)
+    tarefa = {
+        "isbn": "9788594540188"
+    }
+
+    processar_tarefa(
+        queue_service,
+        scraper_client,
+        tarefa
+    )
+
+
+if __name__ == "__main__":
+    main()
