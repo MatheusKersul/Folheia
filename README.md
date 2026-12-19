@@ -1,283 +1,374 @@
-# Folheia
+<div align="center">
 
-Plataforma distribuída em nuvem (AWS) baseada em microsserviços para busca bibliográfica inteligente, agregação e comparação de preços de livros em múltiplos e-commerces (Amazon Brasil e Mercado Livre), gerenciamento de biblioteca pessoal, leitura de eBooks (`.EPUB`) e telemetria de infraestrutura em tempo real.
+# 📖 Folheia
 
-- **Aplicação em Produção (HTTPS / AWS CloudFront):** `https://djdnlt6nozf3t.cloudfront.net`
-- **Guia de Deploy na AWS:** [`acervo_data/docs/GUIA_DEPLOY_AWS.md`](acervo_data/docs/GUIA_DEPLOY_AWS.md)
+**Busca bibliográfica inteligente, comparação de preços de livros e biblioteca pessoal em uma única plataforma.**
+
+![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-D71F00?logo=sqlalchemy&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis_Sentinel-DC382D?logo=redis&logoColor=white)
+![DuckDB](https://img.shields.io/badge/DuckDB-FFF000?logo=duckdb&logoColor=black)
+![React](https://img.shields.io/badge/React_19-61DAFB?logo=react&logoColor=black)
+![Vite](https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
+![Nginx](https://img.shields.io/badge/Nginx-009639?logo=nginx&logoColor=white)
+![AWS](https://img.shields.io/badge/AWS-232F3E?logo=amazonwebservices&logoColor=white)
+
+</div>
 
 ---
 
-## ☁️ Arquitetura Final em Produção (AWS)
+## Sumário
+
+- [Descrição](#descrição)
+- [Funcionamento do sistema](#funcionamento-do-sistema)
+- [Requisitos](#requisitos)
+- [Instalação](#instalação)
+- [Configuração](#configuração)
+- [Uso](#uso)
+- [Testes](#testes)
+- [Estrutura de pastas](#estrutura-de-pastas)
+- [Contribuição](#contribuição)
+
+---
+
+## Descrição
+
+O Folheia é uma plataforma web distribuída que permite:
+
+- **Pesquisar livros** em um catálogo bibliográfico (carga inicial do OpenLibrary) com autocomplete tolerante a erros de digitação (`pg_trgm` + `unaccent`).
+- **Comparar preços** em múltiplos e-commerces (Amazon Brasil e Mercado Livre) por meio de scrapers assíncronos.
+- **Gerenciar uma biblioteca pessoal**, incluindo edições próprias, visíveis apenas ao criador.
+- **Ler eBooks `.EPUB`** no navegador, com temas, ajuste de fonte, progresso salvo e modo foco.
+- **Administrar o sistema** com painel de telemetria, fontes de preço, moderação de denúncias e auditoria.
+
+Segurança e privacidade: autenticação JWT, MFA (TOTP), controle de acesso por papéis (RBAC), *rate limiting*, auditoria e recursos de LGPD (consentimentos, exportação e exclusão de dados).
+
+---
+
+## Funcionamento do sistema
+
+### Arquitetura
 
 ```mermaid
 flowchart TB
-    USER["Usuário (Navegador)<br/>HTTPS TLS 1.3"]
-    CF["AWS CloudFront<br/>HTTPS + CDN Global"]
-    S3F["AWS S3 (OAC)<br/>Frontend React 19 + Vite"]
-    ALB["AWS Application Load Balancer<br/>Health Check /api/live"]
+    USER["Usuário (Navegador)"]
+    CF["CloudFront (HTTPS + CDN)"]
+    S3F["S3: Frontend React"]
+    ALB["Application Load Balancer<br/>Health check /api/live"]
 
-    subgraph VPC["AWS VPC — us-east-1 (Norte da Virgínia)"]
-        subgraph Back["Backend Escalado em 2 AZs"]
-            B1["EC2 folheia-back-1 (us-east-1a)<br/>catalog-api :8000<br/>scraper-amazon :8003<br/>scraper-ml :8004"]
-            B2["EC2 folheia-back-2 (us-east-1b)<br/>catalog-api :8000<br/>scraper-amazon :8003<br/>scraper-ml :8004"]
+    subgraph VPC["AWS VPC"]
+        subgraph Back["Backend em 2 zonas de disponibilidade"]
+            B1["EC2 back-1<br/>API + scrapers"]
+            B2["EC2 back-2<br/>API + scrapers"]
         end
-
-        subgraph Data["Coordenação, Filas & Workers"]
-            D1["EC2 folheia-data (us-east-1a)<br/>Redis Master :6379 + 2 Réplicas :6380/:6381<br/>3 Sentinels :26379-26381 (quórum 2/3)<br/>scraper-worker (x2) + catalog-worker"]
+        subgraph Data["Dados e workers"]
+            D1["EC2 data<br/>Redis + 3 Sentinels<br/>scraper-workers + catalog-worker"]
         end
-
-        RDSP["AWS RDS PostgreSQL Primária<br/>Escritas + RYW (TLS sslmode=require)"]
-        RDSR["AWS RDS PostgreSQL Réplica<br/>Leituras + Autocomplete pg_trgm/unaccent"]
+        RDSP["RDS PostgreSQL (primária)"]
+        RDSR["RDS PostgreSQL (réplica de leitura)"]
     end
 
-    CM["AWS Cloud Map (us-east-2)<br/>Namespace: Folheia"]
-    S3C["AWS S3 (us-east-1)<br/>folheia-bucket (capas)"]
+    CM["AWS Cloud Map<br/>Service Discovery"]
+    S3C["S3: capas de livros"]
 
     USER --> CF
-    CF -->|"/* (SPA + duna.epub)"| S3F
+    CF -->|"/*"| S3F
     CF -->|"/api/*"| ALB
     ALB --> B1
     ALB --> B2
-    B1 & B2 -->|"Service Discovery (IPs privados)"| CM
-    B1 & B2 -->|"Sentinel / Locks / Cache / RYW"| D1
-    B1 & B2 -->|"Escrita + RYW"| RDSP
-    B1 & B2 -->|"Leitura pública + Sugestões"| RDSR
-    D1 -->|"Ingestão de catálogo"| RDSP
-    D1 -->|"Upload de capas"| S3C
-    RDSP -.->|"Replicação"| RDSR
+    B1 & B2 --> CM
+    B1 & B2 -->|"filas, locks, cache"| D1
+    B1 & B2 -->|"escrita"| RDSP
+    B1 & B2 -->|"leitura e sugestões"| RDSR
+    D1 --> RDSP
+    D1 --> S3C
+    RDSP -.->|"replicação"| RDSR
 ```
 
----
+### Fluxo de uma busca com preços
 
-## 📌 Histórico de Entregas
+1. O frontend consulta `/buscar-livros` e `/sugestoes-livros`. A API lê da **réplica** do PostgreSQL, usando similaridade trigrama.
+2. Para obter preços, a API enfileira o ISBN em `queue:scrape` (Redis) e responde `202 Accepted`.
+3. Um **scraper-worker** consome a fila com `BRPOP` e adquire um *lock* distribuído (`SET lock:scrape:<isbn> NX EX 120`). Assim, apenas um worker processa cada ISBN.
+4. O worker chama os serviços de scraping (Amazon e Mercado Livre), localizados via Cloud Map ou variáveis de ambiente, e filtra os títulos irrelevantes.
+5. O resultado é gravado no PostgreSQL e o frontend o consulta por `/scrap/status/{isbn}`. O **catalog-worker** ingere o catálogo e envia as capas ao S3.
 
-### Segunda Entrega: Conexão Cliente-Servidor e Deploy Inicial
-* Desenvolvimento da primeira conexão entre cliente e servidor, tornando possível que o usuário pesquise obras registradas no banco de dados.
-* Primeiro deploy na AWS, configurando portas para comunicação com a rede externa.
-* Definição da stack inicial:
-  * **Backend:** FastAPI + Uvicorn + SQLAlchemy + PostgreSQL (AWS RDS).
-  * **Frontend:** Node.js + React.
-* Carga inicial com acervo bibliográfico do OpenLibrary via ETL em DuckDB ([`backend/database/init_db.py`](backend/database/init_db.py)).
+### Componentes
 
-### Terceira Entrega: Coordenação Distribuída, Replicação e Alta Disponibilidade
+| Componente | Responsabilidade |
+|---|---|
+| **API (`catalog-api`)** | FastAPI com rotas de autenticação, livros, biblioteca, perfil, moderação e administração. |
+| **scraper-amazon / scraper-mercadolivre** | Serviços de coleta de preços por marketplace. |
+| **scraper-worker** | Consome a fila de scraping com exclusão mútua por ISBN. |
+| **catalog-worker** | Ingestão de catálogo e upload de capas no S3. |
+| **Redis + Sentinel** | Filas, locks, cache e *rate limiting*. Três Sentinels (quórum 2/3) elegem uma nova réplica em segundos se o master cair. |
+| **PostgreSQL** | Primária para escritas e réplica para leituras, com fallback automático. |
+| **Nginx** | Balanceador local em desenvolvimento e servidor estático do SPA. |
 
-Nesta etapa foram implementados os pilares de **Sistemas Distribuídos** no ecossistema de mensageria e cache (Redis) e no banco relacional (AWS RDS):
+### Alta disponibilidade e tolerância a falhas
 
-#### 1. Mecanismos de Coordenação Distribuída
-* **Exclusão Mútua (Distributed Locks):**
-  * Implementação em [`backend/services/queue_service.py`](backend/services/queue_service.py) utilizando o padrão atômico `SET lock:scrape:<isbn> <uuid> NX EX 120`.
-  * Garante que múltiplos workers concorrentes não processem o mesmo ISBN simultaneamente, prevenindo sobrecarga em marketplaces externos e chamadas redundantes.
-  * O TTL intrínseco previne *deadlocks* caso um worker sofra terminação abrupta.
-* **Eleição de Líder e Consenso Distribuído (Redis Sentinel):**
-  * Configuração de 3 instâncias de Sentinel ([`backend/sentinel/sentinel.conf`](backend/sentinel/sentinel.conf) e [`deploy/docker-compose.data.yaml`](deploy/docker-compose.data.yaml)) com quórum de maioria (2 de 3), eliminando riscos de *split-brain*.
-  * Monitoramento constante do Master: transição automática de `SDOWN` (falha subjetiva) para `ODOWN` (falha objetiva) e promoção dinâmica de uma réplica a novo líder em caso de queda (~3–5s).
-  * Inclusão de endpoint de Chaos Engineering (`POST /admin/chaos/derrubar-master`, protegido por `ENABLE_CHAOS_ENDPOINTS`) para validar a eleição em tempo real.
-* **Coordenação Produtor-Consumidor e Anti-Duplicação:**
-  * Enfileiramento via `LPUSH`/`RPUSH` com suporte a prioridade e consumo bloqueante eficiente via `BRPOP`.
-  * Conjunto temporário `fila:itens` gerenciado com `SADD`, `SISMEMBER` e `SREM` para evitar duplicidade de tarefas enquanto aguardam atendimento.
-
-#### 2. Esquema de Nomeação de Recursos e Serviços
-* **Namespaces Hierárquicos no Redis:**
-  * `queue:scrape` e `queue:catalog:ingest`: filas principais de scraping e ingestão no catálogo/S3.
-  * `fila:itens`: *Set* de deduplicação temporária na fila.
-  * `lock:scrape:<isbn>`: locks distribuídos de exclusão mútua por recurso.
-  * `resultado:scrape:<isbn>`: cache individual por livro com ofertas em JSON (TTL 24h).
-  * `sugestoes:<tipo>:<termo_norm>:<limite>`: cache curto de autocomplete (TTL 5 min).
-  * `worker:heartbeat:<worker_id>`: heartbeats efêmeros dos nós consumidores (TTL 25s).
-  * `metrics:worker:<worker_id>` e `metrics:worker:historico`: telemetria e histórico deslizante das últimas 50 execuções.
-  * `ryw:user:<usuario_id>`: flag temporária de consistência *Read-Your-Writes* (TTL 5s).
-  * `livro:<tipo>:<termo>`: cache-aside das obras consultadas (TTL 1h positivo / 60s negativo).
-* **Descoberta Dinâmica de Serviços (Service Discovery):**
-  * **AWS Cloud Map** (namespace `Folheia`, serviços `scraper-amazon` e `scraper-mercadolivre`) gerenciado por [`backend/services/service_discovery.py`](backend/services/service_discovery.py).
-  * Resolução lógica do Redis Master (`mymaster`) via `redis.sentinel.Sentinel`, reconectando automaticamente após failovers.
-
-#### 3. Replicação de Dados e Modelos de Consistência
-* **Topologia de Replicação Redis:** 1 nó Master com persistência AOF + 2 Réplicas ativas.
-* **Modelo de Consistência Semi-Síncrona (*Tunable Consistency*) via `WAIT`:** `salvar_resultado` utiliza `WAIT 2 1000` para confirmar replicação antes de concluir a tarefa.
-* **Consistência "Read-Your-Writes" (RYW) no PostgreSQL RDS:**
-  * Implementação em [`backend/database/replica_fallback.py`](backend/database/replica_fallback.py).
-  * Leituras públicas (`/buscar-livros` e `/sugestoes-livros`) vão para a **Réplica de Leitura** (`DB_REPLICA_HOST`); mutações na biblioteca gravam `ryw:user:<id>` no Redis por 5s e direcionam leituras imediatas do autor da escrita para a **Primária**.
-
-#### 4. Painel Exclusivo de Administração e Telemetria
-* **Backend:** Endpoints em [`backend/routers/admin.py`](backend/routers/admin.py) para telemetria Redis, fontes de livros, moderação de denúncias e auditoria.
-* **Frontend:** Interface React em [`frontend/src/AdminDashboard.jsx`](frontend/src/AdminDashboard.jsx), [`frontend/src/pages/AdminFontes.jsx`](frontend/src/pages/AdminFontes.jsx) e [`frontend/src/pages/AdminModeracao.jsx`](frontend/src/pages/AdminModeracao.jsx).
-
-### Quarta Entrega: Tolerância a Falhas, Segurança e Monitoramento
-
-#### 1. Mecanismos de Tolerância a Falhas (Detecção e Recuperação)
-* **Taxonomia Formal de Falhas:** [`backend/core/errors.py`](backend/core/errors.py) (`ErroFolheia` e `classificar_erro`) classificando falhas em **Parada**, **Omissão**, **Temporização**, **Resposta** e **Arbitrária**.
-* **Retry com Backoff Exponencial e Dead-Letter Queue (DLQ):** [`backend/services/queue_service.py`](backend/services/queue_service.py) com reprocessamento (`5s -> 10s -> 20s`, até 3 tentativas) em *Sorted Sets* (`<fila>:retry`) e isolamento em `<fila>:dlq`.
-* **Circuit Breaker e Degradação Graciosa:** [`backend/core/redis_client.py`](backend/core/redis_client.py) (janela de 15s) com fallback automático para memória local no rate limit, leitura direta no banco no cache de catálogo e fallback seguro em RYW/revogação.
-* **Failover em Múltiplas Camadas:** Nginx (`least_conn` + `proxy_next_upstream` local), AWS ALB (produção), failover de instâncias no [`backend/services/scraper_client.py`](backend/services/scraper_client.py), isolamento entre lojas com `asyncio.gather(..., return_exceptions=True)` e retry exponencial no frontend ([`frontend/src/api.js`](frontend/src/api.js)).
-
-#### 2. Segurança: Criptografia, Autenticação e Autorização
-* **Criptografia:** senhas com `bcrypt` + salt aleatório ([`backend/core/security.py`](backend/core/security.py)), JWT `HS256` com `jti` e validação obrigatória de `AUTH_SECRET` em produção, **HTTPS/TLS 1.3** na borda (CloudFront) e **TLS (`sslmode=require`)** na comunicação com o AWS RDS PostgreSQL.
-* **Autenticação e MFA:** login, verificação de e-mail, **MFA via TOTP (RFC 6238)** em tempo constante (`hmac.compare_digest`) e revogação de sessão (`revoked:jti:<jti>`) no logout.
-* **Autorização, Privacidade (LGPD) e Rate Limiting:** RBAC dinâmico validado no banco a cada requisição ([`backend/core/deps.py`](backend/core/deps.py)), gestão de consentimentos, exportação (JSON/CSV) e anonimização de conta ([`backend/routers/profile.py`](backend/routers/profile.py)), cabeçalhos HTTP de segurança, CORS restrito e rate limiting distribuído em [`backend/core/rate_limit_redis.py`](backend/core/rate_limit_redis.py).
-
-#### 3. Logs e Monitoramento
-* Correlação de ponta a ponta via `X-Request-ID`, identificação do nó servidor via `X-Served-By`, trilha persistente de auditoria ([`backend/core/audit.py`](backend/core/audit.py)), heartbeats de workers e healthchecks `/live`, `/health` e `/testar-conexao`.
-
-### Quinta Entrega (Entrega Final — 14/12/2026): Deploy Distribuído em Nuvem, Escalabilidade e Experiência Completa
-
-#### 1. Implantação Multi-EC2 com Load Balancer e CDN HTTPS na AWS (`us-east-1`)
-* **Entrada HTTPS e Frontend Desacoplado:** Frontend React/Vite hospedado no **AWS S3** (acesso privado via **OAC**) e distribuído globalmente via **AWS CloudFront** (`https://djdnlt6nozf3t.cloudfront.net`) com redirecionamento automático HTTP → HTTPS (TLS 1.3), fallback SPA (`403/404 → /index.html`) e encaminhamento de `/api/*` para o ALB.
-* **Escalabilidade Horizontal do Backend:** **AWS Application Load Balancer (`alb-folheia`)** distribuindo tráfego entre **2 instâncias EC2 (`folheia-back-1` em `us-east-1a` e `folheia-back-2` em `us-east-1b`)** com health check ativo em `GET /api/live` e cabeçalho `X-Served-By` comprovando alternância entre nós.
-* **Camada Dedicada de Coordenação e Workers (`folheia-data`):** EC2 própria executando **Redis Master + 2 Réplicas + 3 Sentinels** anunciando o IP privado da VPC (`172.31.14.145`) para failover automático real entre máquinas, além de 2 réplicas de `scraper-worker` e `catalog-worker`.
-* **Cloud Map Pronto para Multi-EC2:** [`backend/services/service_discovery.py`](backend/services/service_discovery.py) atualizado com detecção automática de IP privado e `InstanceId` via **AWS EC2 IMDSv2** / `SERVICE_ADVERTISE_IP`, acompanhado do utilitário [`scripts/cleanup_cloudmap.py`](scripts/cleanup_cloudmap.py) para auditoria e limpeza de instâncias obsoletas.
-* **Compatibilidade ALB + Nginx:** middleware ASGI `StripApiPrefixMiddleware` em [`backend/server.py`](backend/server.py) unificando requisições `/api/*` (AWS ALB) e `/*` (Nginx local/testes), além de DNS dinâmico (`resolver 127.0.0.11`) em [`backend/nginx/nginx.conf`](backend/nginx/nginx.conf).
-* **Infraestrutura como Código de Deploy:** stacks separadas por papel em `deploy/` ([`docker-compose.backend.yaml`](deploy/docker-compose.backend.yaml), [`docker-compose.data.yaml`](deploy/docker-compose.data.yaml), [`docker-compose.frontend.yaml`](deploy/docker-compose.frontend.yaml), [`ec2-bootstrap.sh`](deploy/ec2-bootstrap.sh) e [`.env.prod.example`](deploy/.env.prod.example)).
-
-#### 2. Qualidade de Busca, Autocomplete `pg_trgm`, Interface Compacta e Leitor de eBook
-* **Filtro de Relevância de Títulos nos Scrapers:** [`backend/scrappers/filtro_titulo.py`](backend/scrappers/filtro_titulo.py) em Python puro (normalização NFKD sem acentos, match por frase/tokens relevantes, *fuzzy matching* controlado e proteção de números), integrado à Amazon, Mercado Livre e `book_service.py` para descartar anúncios patrocinados e itens não relacionados.
-* **Autocomplete Tolerante a Erros com PostgreSQL `pg_trgm` + `unaccent`:** migração idempotente [`backend/database/migrate_trgm.py`](backend/database/migrate_trgm.py) (índices parciais `GIN` com `CONCURRENTLY` sobre `public.f_unaccent`), rota pública `GET /sugestoes-livros` na RDS Réplica com cache curto no Redis e componente [`frontend/src/components/SearchSuggestions.jsx`](frontend/src/components/SearchSuggestions.jsx) com debounce, `AbortController` e navegação por teclado.
-* **Interface Compacta Estilo Marketplace + Leitor de eBook (`/leitor`):** cabeçalho unificado com barra principal (busca central + autocomplete + conta) e barra superior auxiliar, cards de resultado e comparação mais densos, rodapé compacto e página oficial [`frontend/src/pages/LeitorEbook.jsx`](frontend/src/pages/LeitorEbook.jsx) com suporte a upload/*drag-and-drop* de arquivos `.EPUB`, amostra de *Duna*, 3 temas (`Claro`, `Sépia`, `Escuro`), ajuste de fonte, progresso salvo por livro e Modo Foco.
+- Múltiplas réplicas da API atrás de um balanceador, com *health checks* (`/api/live`, `/api/health`).
+- Failover automático do Redis via Sentinel, sem queda da API.
+- *Read-your-writes* e fallback da réplica para a primária.
+- Endpoint de caos (`POST /admin/chaos/derrubar-master`), desativado por padrão, para validar o failover.
 
 ---
 
-## 🏗️ Estrutura Atual do Repositório
+## Requisitos
 
-```text
-Folheia/
-├── backend/
-│   ├── core/
-│   │   ├── audit.py                   # Trilha de auditoria persistente (LGPD/Admin)
-│   │   ├── config.py                  # Configurações, NODE_ID, TLS RDS e pool de conexões
-│   │   ├── database.py                # Engines SQLAlchemy (RDS Primária e Réplica com TLS)
-│   │   ├── deps.py                    # Autenticação Bearer JWT e RBAC dinâmico
-│   │   ├── errors.py                  # Taxonomia dos 5 tipos de falhas distribuídas
-│   │   ├── rate_limit_redis.py        # Rate limiting distribuído no Redis com fallback local
-│   │   ├── redis_client.py            # Cliente Redis Sentinel com Circuit Breaker
-│   │   └── security.py                # Bcrypt, JWT HS256, MFA TOTP e denylist de tokens
-│   ├── crud/                          # Operações de banco (pg_trgm/unaccent, biblioteca, usuários)
-│   ├── database/
-│   │   ├── init_db.py                 # ETL DuckDB (OpenLibrary) e schema inicial PostgreSQL
-│   │   ├── migrate_library.py         # Migração da biblioteca pessoal
-│   │   ├── migrate_security.py        # Migração de segurança, MFA, consentimentos e auditoria
-│   │   ├── migrate_trgm.py            # Migração idempotente pg_trgm + unaccent + índices GIN
-│   │   └── replica_fallback.py        # Roteamento dinâmico Read-Your-Writes (RYW)
-│   ├── models/                        # Modelos ORM (book, user, privacy, admin)
-│   ├── nginx/nginx.conf               # Proxy reverso / Load Balancer local com DNS dinâmico
-│   ├── routers/                       # Endpoints REST (admin, auth, books, library, moderation, profile, scrap, system)
-│   ├── schemas/                       # DTOs Pydantic (inclui SugestaoLivro / RespostaSugestoes)
-│   ├── scrappers/
-│   │   ├── filtro_titulo.py           # Filtro de similaridade contra anúncios patrocinados/irrelevantes
-│   │   ├── scraper_amazon.py          # Scraper Amazon por ISBN/URL
-│   │   ├── scraper_amazon_titulo.py   # Scraper Amazon por título (Bright Data)
-│   │   └── scraper_mercadolivre.py    # Scraper Mercado Livre por título (Bright Data)
-│   ├── sentinel/sentinel.conf         # Configuração base do Redis Sentinel (quórum 2/3)
-│   ├── services/                      # Regras de negócio, cache, filas, S3, ScraperClient e Cloud Map
-│   ├── tests/                         # Suíte automatizada (97 testes unittest)
-│   │   ├── test_api.py
-│   │   ├── test_autocomplete.py
-│   │   ├── test_book_service.py
-│   │   ├── test_deploy_readiness.py
-│   │   ├── test_fault_tolerance.py
-│   │   ├── test_filtro_titulo.py
-│   │   ├── test_library.py
-│   │   ├── test_scraper_client_unit.py
-│   │   ├── test_security.py
-│   │   └── manual/                    # Scripts manuais de integração ao vivo
-│   ├── catalog_worker.py              # Worker de ingestão de catálogo e upload de capas no S3
-│   ├── scraper_service.py             # Microsserviço HTTP do Scraper Amazon (:8003)
-│   ├── scraper_service_mercadolivre.py# Microsserviço HTTP do Scraper Mercado Livre (:8004)
-│   ├── server.py                      # Aplicação FastAPI + middlewares ASGI (/api, segurança, X-Served-By)
-│   ├── worker.py                      # Worker consumidor de scraping assíncrono
-│   ├── docker-compose.yaml            # Orquestração completa para desenvolvimento local
-│   ├── Dockerfile                     # Imagem multi-stage da API / Scrapers
-│   └── Dockerfile.worker              # Imagem dos Workers
-│
-├── frontend/                          # SPA React 19 + Vite 8
-│   ├── public/                        # Assets estáticos (duna.epub, favicon.svg, icons.svg)
-│   ├── src/
-│   │   ├── auth/                      # Contexto JWT / sessão
-│   │   ├── components/                # Header (estilo marketplace), Footer, SearchSuggestions, BookCover, Modal, etc.
-│   │   ├── pages/                     # Home, ScraperAmazon, LeitorEbook, Biblioteca, Perfil, AdminFontes, AdminModeracao, Login, Cadastro
-│   │   ├── ui/                        # ToastProvider
-│   │   ├── AdminDashboard.jsx         # Painel administrativo e telemetria Redis/Workers
-│   │   ├── api.js                     # Cliente HTTP com retry exponencial e AbortController
-│   │   └── App.jsx / App.css          # Rotas e tema visual compacto (Azul #14213d + Dourado #fca311)
-│   ├── Dockerfile                     # Build multi-stage + Nginx estático
-│   └── nginx.conf                     # Nginx SPA + /healthz
-│
-├── deploy/                            # Infraestrutura de deploy multi-EC2 na AWS
-│   ├── docker-compose.backend.yaml    # Stack das EC2s de Backend (API + Scrapers)
-│   ├── docker-compose.data.yaml       # Stack da EC2 de Dados (Redis Sentinel + Workers)
-│   ├── docker-compose.frontend.yaml   # Stack opcional de Frontend em EC2
-│   ├── ec2-bootstrap.sh               # Bootstrap automático de EC2 (Docker, swap 1 GB, IMDSv2)
-│   └── .env.prod.example              # Template de variáveis de produção
-│
-├── scripts/
-│   ├── cleanup_cloudmap.py            # Auditoria e limpeza de instâncias antigas no AWS Cloud Map
-│   └── purge_deleted_users.py         # Expurgo agendado de contas excluídas (LGPD)
-│
-├── acervo_data/                       # Dumps OpenLibrary e documentação técnica (inclui GUIA_DEPLOY_AWS.md)
-└── README.md
-```
-
----
-
-## 📚 Biblioteca Pessoal e Edições Próprias
-
-Cada usuário autenticado possui **uma** biblioteca pessoal (`library`), criada automaticamente no primeiro acesso. Os itens são os vínculos (`link_library`) entre a biblioteca e as edições (`editions`).
-
-| Método | Rota | Descrição |
+| Ferramenta | Versão | Uso |
 |---|---|---|
-| `GET` | `/biblioteca?page=1&limit=20&q=` | Lista a biblioteca pessoal paginada |
-| `GET` | `/biblioteca/itens/{item_id}` | Detalha um item da biblioteca |
-| `POST` | `/biblioteca/livros` | Adiciona obra oficial (`{"edition_id": 1}` ou `{"isbn": "978..."}`) |
-| `POST` | `/biblioteca/edicoes-proprias` | Cria edição própria (`verificada=false`, privada do criador) |
-| `GET` | `/biblioteca/edicoes-proprias` | Lista edições próprias do usuário |
-| `DELETE` | `/biblioteca/itens/{item_id}` | Remove item da biblioteca |
-
-* `verificada=TRUE` identifica obras oficiais do catálogo público; `verificada=FALSE` restringe visibilidade exclusivamente ao criador (`id_usuario_criador`), nunca aparecendo em `/buscar-livros` nem em `/sugestoes-livros`.
+| Docker e Docker Compose | recente | Execução completa do ambiente (recomendado) |
+| Python | 3.11+ | Backend (execução manual) |
+| Node.js | 20+ | Frontend (execução manual) |
+| PostgreSQL | 14+ | Banco de dados (execução manual) |
+| Redis | 7+ | Filas, locks e cache (execução manual) |
+| Conta AWS | opcional | Apenas para deploy em produção |
 
 ---
 
-## 🚀 Como Executar
+## Instalação
 
-### 1. Desenvolvimento Local (Docker Compose)
-Sobe Nginx (Load Balancer local), 2 réplicas da API, 3 `scraper-worker`, `catalog-worker`, Scrapers Amazon/Mercado Livre, Frontend e Cluster Redis Sentinel (1 Master + 2 Réplicas + 3 Sentinels):
+### Opção 1: Docker Compose (recomendada)
+
+Sobe Nginx, 2 réplicas da API, workers, scrapers, frontend e o cluster Redis Sentinel (1 master, 2 réplicas e 3 sentinels).
 
 ```bash
+git clone <url-do-repositorio> folheia
+cd folheia
+cp backend/.env.example backend/.env   # edite os valores (veja "Configuração")
 docker compose -f backend/docker-compose.yaml up -d --build
 ```
 
-* **Aplicação Web (via Nginx):** `http://localhost`
-* **Documentação da API (Swagger):** `http://localhost/api/docs`
-* **Health Check:** `http://localhost/api/health` e `http://localhost/api/live`
+### Opção 2: Execução manual
 
-### 2. Produção na AWS (Multi-EC2 + ALB + S3/CloudFront)
-Siga o passo a passo completo em [`acervo_data/docs/GUIA_DEPLOY_AWS.md`](acervo_data/docs/GUIA_DEPLOY_AWS.md) utilizando os composes em `deploy/`.
+**Backend**
 
-Para ativar os índices `pg_trgm` + `unaccent` no RDS PostgreSQL:
 ```bash
-python backend/database/migrate_trgm.py
+cd backend
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env
+uvicorn server:app --reload --port 8000
 ```
 
-Para auditar ou remover instâncias antigas no AWS Cloud Map:
+**Frontend**
+
 ```bash
-python scripts/cleanup_cloudmap.py
-python scripts/cleanup_cloudmap.py --keep-ip <IP_BACK_1> --keep-ip <IP_BACK_2> --apply
+cd frontend
+npm install
+npm run dev
+```
+
+Na execução manual, tenha um PostgreSQL e um Redis acessíveis conforme o `.env`.
+
+### Carga inicial do catálogo
+
+O script `backend/database/init_db.py` faz a carga do acervo OpenLibrary (ETL com DuckDB) a partir dos dumps em `acervo_data/`:
+
+```bash
+python backend/database/init_db.py
+python backend/database/migrate_trgm.py   # índices pg_trgm + unaccent (autocomplete)
 ```
 
 ---
 
-## 🧪 Testes Automatizados e Validação
+## Configuração
 
-### Backend (**97 testes** — API, Autocomplete `pg_trgm`, Filtro de Scrapers, Biblioteca, Segurança/MFA/RBAC, Tolerância a Falhas e Prontidão AWS)
-```powershell
+A configuração é feita por variáveis de ambiente, em `backend/.env`. Use [`backend/.env.example`](backend/.env.example) como base. Para produção, use [`deploy/.env.prod.example`](deploy/.env.prod.example).
+
+| Variável | Descrição | Padrão |
+|---|---|---|
+| `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, `DB_NAME` | Conexão com o PostgreSQL (primária) | `postgres`, , , `5432`, `money` |
+| `DB_REPLICA_HOST` | Host da réplica de leitura (opcional) | vazio |
+| `APP_ENV` / `DEBUG` | Ambiente e modo de depuração | `development` / `true` |
+| `AUTH_SECRET` | Segredo de assinatura dos tokens JWT (**obrigatório**) | vazio |
+| `JWT_EXPIRACAO_MINUTOS` | Validade do token de acesso | `60` |
+| `CORS_ORIGINS` | Origens permitidas (separadas por vírgula) | `http://localhost:3000,...` |
+| `REQUIRE_EMAIL_VERIFICATION` | Exige verificação de e-mail no cadastro | `false` |
+| `MFA_ISSUER`, `MFA_TOTP_*`, `MFA_TOKEN_MINUTOS` | Parâmetros do MFA (TOTP) | `Folheia`, `30s`, `6` dígitos |
+| `RETENCAO_CONTA_EXCLUIDA_DIAS` | Retenção de contas excluídas (LGPD) | `30` |
+| `RETENCAO_AUDITORIA_DIAS` | Retenção dos logs de auditoria | `365` |
+| `RATE_LIMIT_ENABLED`, `RATE_LIMIT_*` | Limites de requisições por janela | habilitado |
+| `ENABLE_CHAOS_ENDPOINTS` | Habilita os endpoints de caos | `false` |
+| `REDIS_URL` | URL do Redis (modo simples) | `redis://localhost:6379/0` |
+| `REDIS_USE_SENTINEL` | Usa Redis Sentinel | `false` |
+| `REDIS_SENTINEL_HOSTS` | Lista `host:porta` dos sentinels | `sentinel-1:26379,...` |
+| `REDIS_SENTINEL_MASTER_NAME` | Nome do master monitorado | `mymaster` |
+| `S3_BUCKET_NAME`, `AWS_REGION`, `AWS_REGION_S3` | Armazenamento de capas e região AWS | vazio |
+
+> [!IMPORTANT]
+> Gere um `AUTH_SECRET` forte antes de subir o sistema:
+> `python -c "import secrets; print(secrets.token_urlsafe(48))"`
+> Nunca versione o arquivo `.env`.
+
+---
+
+## Uso
+
+### Acessos locais (Docker Compose)
+
+| Recurso | URL |
+|---|---|
+| Aplicação web | http://localhost |
+| Documentação da API (Swagger) | http://localhost/api/docs |
+| Health check | http://localhost/api/health e http://localhost/api/live |
+
+### Exemplos de API
+
+```bash
+# Cadastro
+curl -X POST http://localhost/api/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"nome": "Maria", "email": "maria@exemplo.com", "senha": "SenhaForte123"}'
+
+# Login (retorna o token de acesso)
+curl -X POST http://localhost/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email": "maria@exemplo.com", "senha": "SenhaForte123"}'
+
+# Busca de livros e sugestões (autocomplete)
+curl "http://localhost/api/buscar-livros?q=duna"
+curl "http://localhost/api/sugestoes-livros?q=dun"
+
+# Biblioteca pessoal (requer token)
+curl http://localhost/api/biblioteca -H "Authorization: Bearer <TOKEN>"
+
+curl -X POST http://localhost/api/biblioteca/livros \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"isbn": "9788576573135"}'
+```
+
+> Os campos exatos de cada payload estão no Swagger (`/api/docs`).
+
+### Principais rotas
+
+| Grupo | Rotas |
+|---|---|
+| Autenticação | `/auth/register`, `/auth/login`, `/auth/me`, `/auth/logout`, `/auth/mfa/*`, `/auth/verify-email` |
+| Livros | `/buscar-livros`, `/sugestoes-livros`, `/buscar-precos` |
+| Biblioteca | `/biblioteca`, `/biblioteca/livros`, `/biblioteca/edicoes-proprias`, `/biblioteca/itens/{id}` |
+| Scraping | `/scrap/enfileirar`, `/scrap/status/{isbn}`, `/scrap/fila/tamanho` |
+| Perfil e LGPD | `/perfil`, `/perfil/consentimentos`, `/perfil/exportar` |
+| Moderação | `/denuncias`, `/denuncias/minhas` |
+| Administração | `/admin/telemetria/redis`, `/admin/fontes`, `/admin/denuncias`, `/admin/auditoria` |
+| Sistema | `/live`, `/health` |
+
+### Frontend
+
+| Página | Função |
+|---|---|
+| Home | Busca com autocomplete e comparação de preços |
+| Biblioteca | Livros salvos e edições próprias |
+| Leitor (`/leitor`) | Leitor de `.EPUB` com *drag-and-drop* e 3 temas (claro, sépia e escuro) |
+| Perfil | Dados da conta, MFA e consentimentos |
+| Administração | Telemetria, fontes de preço e moderação (apenas administradores) |
+
+### Deploy em produção (AWS)
+
+Use os arquivos de [`deploy/`](deploy/) em instâncias EC2 separadas:
+
+| Arquivo | Destino |
+|---|---|
+| `docker-compose.backend.yaml` | EC2s de backend (API + scrapers) |
+| `docker-compose.data.yaml` | EC2 de dados (Redis Sentinel + workers) |
+| `docker-compose.frontend.yaml` | Frontend em EC2 (opcional) |
+| `ec2-bootstrap.sh` | Prepara a instância (Docker, swap, IMDSv2) |
+
+O passo a passo completo está em [`acervo_data/docs/GUIA_DEPLOY_AWS.md`](acervo_data/docs/GUIA_DEPLOY_AWS.md).
+
+Scripts utilitários:
+
+```bash
+python scripts/cleanup_cloudmap.py                 # audita instâncias antigas no Cloud Map
+python scripts/purge_deleted_users.py              # expurga contas excluídas (LGPD)
+```
+
+---
+
+## Testes
+
+**Backend**
+
+```bash
 cd backend
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-### Frontend (Lint + Build de Produção)
-```powershell
+Cobertura: API, autocomplete, filtro de títulos, biblioteca, segurança (MFA e RBAC), tolerância a falhas e prontidão de deploy.
+
+**Frontend**
+
+```bash
 cd frontend
 npm run lint
 npm run build
 ```
 
-### Validação de Tolerância a Falhas ao Vivo (AWS)
-* **Balanceamento e Failover do ALB:** requisições repetidas a `https://djdnlt6nozf3t.cloudfront.net/api/live` alternam `X-Served-By: back-1` e `back-2`; ao interromper uma EC2 de backend, o ALB redireciona 100% do tráfego para o nó saudável automaticamente.
-* **Eleição Automática do Redis Sentinel:** ao interromper o `redis-master` na `folheia-data`, os 3 Sentinels (quórum 2/3) elegem em ~5s uma réplica (`6380` ou `6381`) como novo Master sem queda em `/api/health`.
+---
+
+## Estrutura de pastas
+
+```text
+Folheia/
+├── backend/
+│   ├── server.py                 # Entrada da API FastAPI
+│   ├── worker.py                 # Worker de scraping (consumidor da fila)
+│   ├── catalog_worker.py         # Worker de ingestão de catálogo e capas
+│   ├── scraper_service*.py       # Serviços HTTP de scraping (Amazon / Mercado Livre)
+│   ├── core/                     # Config, segurança, deps, erros, auditoria, Redis, rate limit
+│   ├── routers/                  # Rotas: auth, books, library, profile, moderation, admin, scrap, system
+│   ├── services/                 # Regras de negócio, fila, S3, service discovery, scraper client
+│   ├── crud/                     # Acesso a dados por domínio
+│   ├── models/                   # Modelos SQLAlchemy
+│   ├── schemas/                  # Schemas Pydantic
+│   ├── database/                 # Conexão, ETL (init_db), migrações e fallback de réplica
+│   ├── scrappers/                # Scrapers e filtro de títulos
+│   ├── sentinel/                 # Configuração do Redis Sentinel
+│   ├── nginx/                    # Nginx (balanceador local)
+│   ├── tests/                    # Testes automatizados e manuais
+│   ├── Dockerfile / Dockerfile.worker
+│   ├── docker-compose.yaml       # Ambiente local completo
+│   └── .env.example
+├── frontend/
+│   ├── src/
+│   │   ├── pages/                # Home, Biblioteca, LeitorEbook, Perfil, Login, Cadastro, Admin*
+│   │   ├── components/           # Header, Footer, Modal, SearchSuggestions, rotas protegidas...
+│   │   ├── auth/                 # Contexto e provider de autenticação
+│   │   ├── ui/                   # Toasts
+│   │   └── api.js                # Cliente HTTP com retry e cancelamento
+│   ├── Dockerfile / nginx.conf
+│   └── vite.config.js
+├── deploy/                       # Composes de produção, bootstrap EC2 e .env de produção
+├── scripts/                      # Utilitários operacionais (Cloud Map, expurgo LGPD)
+├── acervo_data/                  # Dumps do OpenLibrary e documentação (docs/)
+└── README.md
+```
+
+---
+
+## Contribuição
+
+1. Faça um *fork* do repositório e crie uma branch a partir da `main`:
+   ```bash
+   git checkout -b feat/minha-funcionalidade
+   ```
+2. Implemente a mudança, com testes quando houver regra de negócio.
+3. Antes de abrir o PR, valide:
+   ```bash
+   cd backend && python -m unittest discover -s tests -p "test_*.py"
+   cd ../frontend && npm run lint && npm run build
+   ```
+4. Use mensagens de commit no padrão [Conventional Commits](https://www.conventionalcommits.org/pt-br/), por exemplo `feat: adiciona filtro por editora` ou `fix: corrige paginação da biblioteca`.
+5. Abra um *Pull Request* descrevendo o que mudou, o motivo e como testar.
+
+Diretrizes:
+
+- Não versione segredos (`.env`, chaves AWS). Use os arquivos `.env.example`.
+- Mantenha o estilo do código existente e documente novas variáveis de ambiente neste README.
+- Para bugs e sugestões, abra uma *issue* com passos para reproduzir.
